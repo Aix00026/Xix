@@ -41,9 +41,9 @@ let package = Package(
          // URL binaryTarget: the released xcframework was built without the
          // location_simulation feature, so its binary lacks the DVT location
          // symbols (the header declares them, the .a does not define them).
-         // Use the locally built xcframework with location_simulation on
-         // (see ~/workspace/idevice-location/README.md); the file itself
-         // lives outside git (local/ is ignored) on the build Mac.
+         // Use the locally built xcframework with location_simulation on;
+         // it is vendored in the repo at tools/idevice-xcframework.zip so
+         // CI builds work without a pre-populated local/ directory.
 //         .binaryTarget(
 //             name: "IDevice",
 //             url: "https://github.com/SideStore/idevice/releases/download/v0.1.68-ss-3e55c84/idevice-xcframework-v0.1.68-ss-3e55c84.zip#DeviceGateway",
@@ -51,7 +51,7 @@ let package = Package(
 //         ),
         .binaryTarget(
             name: "IDevice",
-            path: "../../../local/idevice/swift/IDevice.xcframework"
+            path: "../../../tools/idevice-xcframework.zip"
         ),
         .binaryTarget(
             name: "libimobiledevice",
