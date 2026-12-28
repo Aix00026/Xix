@@ -23,7 +23,7 @@ jobs:
           xcode-version: latest-stable
 
       - name: 安装构建工具
-        run: brew install ldid xcbeautify
+        run: brew install ldid
 
       - name: 安装 Rust（minimuxer 依赖）
         uses: dtolnay/rust-toolchain@stable
