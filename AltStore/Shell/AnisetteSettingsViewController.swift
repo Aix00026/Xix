@@ -29,7 +29,7 @@ final class AnisetteSettingsViewController: UIViewController
         {
             switch self
             {
-            case .anisette: return "Anisette"
+            case .anisette: return "登录线路"
             case .reset: return NSLocalizedString("Reset", comment: "")
             }
         }
@@ -39,9 +39,9 @@ final class AnisetteSettingsViewController: UIViewController
             switch self
             {
             case .anisette:
-                return NSLocalizedString("On-device Anisette runs ADI emulation directly on this device and does not use remote servers. When it is off, sign-in uses the server selected in the server list below.", comment: "")
+                return "本机验证直接在这台手机上完成登录验证，不走远程服务器；关掉后改用下面选的备用线路。登录老失败时，登录页会自动换线路重试。"
             case .reset:
-                return NSLocalizedString("Resetting signs you out of Apple ID and clears the provisioned adi.pb data from your Keychain. Your active signing certificate will be preserved.", comment: "")
+                return "重置会退出 Apple ID 并清掉本机的登录验证数据，签名证书不受影响。"
             }
         }
     }
@@ -66,7 +66,7 @@ final class AnisetteSettingsViewController: UIViewController
         super.viewDidLoad()
         view.backgroundColor = ShellTheme.background
 
-        navigationItem.title = NSLocalizedString("Anisette Settings", comment: "")
+        navigationItem.title = "登录线路"
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
 
@@ -111,8 +111,8 @@ final class AnisetteSettingsViewController: UIViewController
         // invalidates the provisioned data, signs the user out, and needs a
         // restart. Nothing is written until the user confirms.
         let alertController = UIAlertController(
-            title: NSLocalizedString("Restart Required", comment: ""),
-            message: NSLocalizedString("Changing Anisette config will invalidate your current provisioned Anisette data and you will be signed out.\n\nThis action will require a restart, do you want to proceed?", comment: ""),
+            title: "需要重启",
+            message: "切换登录线路会让现在的登录验证失效并退出 Apple ID，还需要重启 Xix。继续吗？",
             preferredStyle: .alert
         )
         let restartAction = UIAlertAction(title: NSLocalizedString("Restart Now", comment: ""), style: .destructive) { _ in
@@ -138,12 +138,12 @@ final class AnisetteSettingsViewController: UIViewController
             onResetAdiPb: { [weak self] in
                 guard let self = self else { return }
                 let toastView = ToastView(
-                    text: NSLocalizedString("Cleared adi.pb!", comment: ""),
+                    text: "已重置登录验证",
                     detailText: NSLocalizedString("You will need to log back into Apple ID in openSSS.", comment: ""))
                 toastView.show(in: self)
             })
         let hostingController = ShellHostingController(rootView: serversView)
-        hostingController.title = NSLocalizedString("Anisette Servers", comment: "")
+        hostingController.title = "备用线路"
         navigationController?.pushViewController(hostingController, animated: true)
     }
 
@@ -157,7 +157,7 @@ final class AnisetteSettingsViewController: UIViewController
         // edgeSafeClientInfo before it is sent to Apple).
         let configView = AnisetteDataView()
         let hostingController = ShellHostingController(rootView: configView)
-        hostingController.title = NSLocalizedString("Anisette Client Configuration", comment: "")
+        hostingController.title = "高级设置"
         navigationController?.pushViewController(hostingController, animated: true)
     }
 
@@ -165,8 +165,8 @@ final class AnisetteSettingsViewController: UIViewController
     {
         // Same flow as UserCustomizationsView.presentResetAdiDialog.
         let alertController = UIAlertController(
-            title: NSLocalizedString("Reset adi.pb", comment: ""),
-            message: NSLocalizedString("This will sign you out of Apple ID in openSSS and clear the provisioned adi.pb data from your Keychain. Your active signing certificate will be preserved.", comment: ""),
+            title: "重置登录验证",
+            message: "会退出 Apple ID 并清掉本机的登录验证数据，签名证书不受影响。之后重新登录即可。",
             preferredStyle: .alert
         )
         let contentVC = ResetAdiAlertViewController()
@@ -180,10 +180,10 @@ final class AnisetteSettingsViewController: UIViewController
                 debugLog("Reset adi.pb (keepAnisetteHeaders: \(keepHeaders)) and signed out")
                 if let topVC = UIApplication.shared.topViewController() {
                     let detail = keepHeaders
-                        ? NSLocalizedString("Signed out of Apple ID. You can now sign back in with fresh provisioning.", comment: "")
-                        : NSLocalizedString("Signed out of Apple ID. Reset adi.pb and header configs to defaults.", comment: "")
+                        ? "已退出 Apple ID，重新登录即可。"
+                        : "已退出 Apple ID，登录验证已恢复默认。"
                     ToastView(
-                        text: NSLocalizedString("Cleared adi.pb!", comment: ""),
+                        text: "已重置登录验证",
                         detailText: detail
                     ).show(in: topVC)
                 }
@@ -236,7 +236,7 @@ extension AnisetteSettingsViewController: UITableViewDataSource, UITableViewDele
             case .onDevice:
                 cell.configureToggle(
                     iconSystemName: "cpu", iconTint: accent,
-                    title: NSLocalizedString("On-Device Anisette", comment: ""),
+                    title: "本机验证",
                     isOn: UserDefaults.standard.useOnDeviceAnisette,
                     onToggleChanged: { [weak self] isOn in
                         self?.onDeviceAnisetteToggled(isOn)
@@ -244,12 +244,12 @@ extension AnisetteSettingsViewController: UITableViewDataSource, UITableViewDele
             case .servers:
                 cell.configure(
                     iconSystemName: "server.rack", iconTint: accent,
-                    title: NSLocalizedString("Anisette Servers", comment: ""),
+                    title: "备用线路（服务器）",
                     value: selectedServerText)
             case .clientConfig:
                 cell.configure(
                     iconSystemName: "slider.horizontal.3", iconTint: accent,
-                    title: NSLocalizedString("Anisette Client Configuration", comment: ""))
+                    title: "高级设置")
             case .none:
                 break
             }
@@ -257,7 +257,7 @@ extension AnisetteSettingsViewController: UITableViewDataSource, UITableViewDele
         case .reset:
             cell.configure(
                 iconSystemName: "trash", iconTint: ShellTheme.expiredRed,
-                title: NSLocalizedString("Reset adi.pb", comment: ""))
+                title: "重置登录验证")
 
         case .none:
             break

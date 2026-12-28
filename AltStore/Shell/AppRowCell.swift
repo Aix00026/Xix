@@ -65,6 +65,18 @@ final class AppRowCell: ShellCardCell
         return label
     }()
 
+    /// Second right-side line (e.g. import time under the file size).
+    private let statusDetailLabel: UILabel = {
+        let label = UILabel()
+        label.font = UIFont.systemFont(ofSize: 12, weight: .regular)
+        label.textColor = ShellTheme.secondaryText
+        label.textAlignment = .right
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
+
     private let activityIndicator: UIActivityIndicatorView = {
         let indicator = UIActivityIndicatorView(style: .medium)
         indicator.color = ShellTheme.secondaryText
@@ -95,9 +107,15 @@ final class AppRowCell: ShellCardCell
         textStack.spacing = 4
         textStack.translatesAutoresizingMaskIntoConstraints = false
 
+        let statusStack = UIStackView(arrangedSubviews: [statusLabel, statusDetailLabel])
+        statusStack.axis = .vertical
+        statusStack.alignment = .trailing
+        statusStack.spacing = 3
+        statusStack.translatesAutoresizingMaskIntoConstraints = false
+
         contentView.addSubview(iconImageView)
         contentView.addSubview(textStack)
-        contentView.addSubview(statusLabel)
+        contentView.addSubview(statusStack)
         contentView.addSubview(activityIndicator)
 
         NSLayoutConstraint.activate([
@@ -113,12 +131,12 @@ final class AppRowCell: ShellCardCell
             textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 12),
             textStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
 
-            statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: textStack.trailingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            statusLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            statusStack.leadingAnchor.constraint(greaterThanOrEqualTo: textStack.trailingAnchor, constant: 12),
+            statusStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            statusStack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
-            activityIndicator.centerXAnchor.constraint(equalTo: statusLabel.centerXAnchor),
-            activityIndicator.centerYAnchor.constraint(equalTo: statusLabel.centerYAnchor),
+            activityIndicator.centerXAnchor.constraint(equalTo: statusStack.centerXAnchor),
+            activityIndicator.centerYAnchor.constraint(equalTo: statusStack.centerYAnchor),
         ])
     }
 
@@ -127,6 +145,8 @@ final class AppRowCell: ShellCardCell
         super.prepareForReuse()
         iconImageView.image = nil
         statusLabel.isHidden = false
+        statusDetailLabel.isHidden = true
+        statusDetailLabel.text = nil
         activityIndicator.stopAnimating()
     }
 
@@ -140,6 +160,7 @@ final class AppRowCell: ShellCardCell
         bundleIdentifier: String,
         status: String,
         statusColor: UIColor? = nil,
+        statusDetail: String? = nil,
         isBusy: Bool = false
     )
     {
@@ -158,6 +179,8 @@ final class AppRowCell: ShellCardCell
         statusLabel.text = status
         statusLabel.textColor = statusColor ?? ShellTheme.secondaryText
         statusLabel.isHidden = isBusy
+        statusDetailLabel.text = statusDetail
+        statusDetailLabel.isHidden = isBusy || statusDetail == nil || statusDetail?.isEmpty == true
         if isBusy
         {
             activityIndicator.startAnimating()
