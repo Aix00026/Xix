@@ -395,7 +395,7 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
 }
 
 @discardableResult
-func safeFetchUDID(forceLive: Bool = false) async throws -> String {
+public func safeFetchUDID(forceLive: Bool = false) async throws -> String {
     try await ensureMinimuxerReady()
     return try await fetchUDID(forceLive: forceLive)
 }

@@ -502,6 +502,14 @@ extension SourcesViewController: NSFetchedResultsControllerDelegate
 }
 
 
+extension SourcesViewController
+{
+    @objc func openAixSource()
+    {
+        navigationController?.pushViewController(XixAixPreviewViewController(), animated: true)
+    }
+}
+
 // MARK: - Aix 预览（未激活可浏览）
 //
 //  XixAixPreviewViewController.swift
