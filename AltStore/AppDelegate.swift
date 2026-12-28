@@ -435,7 +435,7 @@ extension AppDelegate
             
             let content = UNMutableNotificationContent()
             content.title = NSLocalizedString("App Refresh Tip", comment: "")
-            content.body = NSLocalizedString("The more you open SideStore, the more chances it's given to refresh apps in the background.", comment: "")
+            content.body = NSLocalizedString("The more you open Xix, the more chances it's given to refresh apps in the background.", comment: "")
             
             let request = UNNotificationRequest(identifier: "background-refresh-reminder5", content: content, trigger: trigger)
             UNUserNotificationCenter.current().add(request)
@@ -651,7 +651,7 @@ extension AppDelegate
 
         let content = UNMutableNotificationContent()
         content.title = NSLocalizedString("Failed to Refresh Apps", comment: "")
-        content.body = String(format: NSLocalizedString("%lld apps failed to refresh in the background. Open openSSS to retry.", comment: ""), bundleIDs.count)
+        content.body = String(format: NSLocalizedString("%lld apps failed to refresh in the background. Open Xix to retry.", comment: ""), bundleIDs.count)
         content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
@@ -868,7 +868,7 @@ private extension AppDelegate
                     }
                     else
                     {
-                        content.title = NSLocalizedString("SideStore News", comment: "")
+                        content.title = NSLocalizedString("Xix News", comment: "")
                     }
                     
                     content.body = newsItem.title
