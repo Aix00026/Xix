@@ -1359,7 +1359,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         statusLabel.numberOfLines = 0
         statusLabel.text = "状态：待签名\n签名身份在开始后选择账号或证书。改 Bundle ID 可以多开，付费证书须覆盖新 ID。\n提高内存限制：自动开启\n扩展 / 插件：添加 .dylib / .deb / .zip / .framework / .bundle（下一版接入注入）"
         let signButton = UIButton(type: .system)
-        signButton.setTitle("开始签名", for: .normal)
+        signButton.setTitle("签名并安装", for: .normal)
         signButton.backgroundColor = .black
         signButton.setTitleColor(.white, for: .normal)
         signButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
