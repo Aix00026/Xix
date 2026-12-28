@@ -69,7 +69,7 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
             title: "我的",
             image: UIImage(systemName: "person.crop.circle.fill"),
             tag: 3)
-        viewControllers = [sourcesNavigationController, appsNavigationController, spaceNavigationController, profileNavigationController]
+        viewControllers = [sourcesNavigationController, appsNavigationController, profileNavigationController] // 空间容器做好再放回
         selectedIndex = 1 // Xix: 打开落在应用页
 
         tabBar.tintColor = ShellTheme.accentColor
