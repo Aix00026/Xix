@@ -551,17 +551,24 @@ final class XixAixPreviewViewController: UITableViewController, UISearchResultsU
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        title = "Aix 软件源"
+        title = "Aix"
         view.backgroundColor = ShellTheme.background
         tableView.backgroundColor = ShellTheme.background
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Cell")
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = "搜索应用"
+        searchController.searchBar.placeholder = "搜索名称 / 拼音 / 首字母"
         navigationItem.searchController = searchController
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: XixAixSourceStore.isActivated ? "已激活" : "激活",
-            style: .plain, target: self, action: #selector(openActivation))
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(image: UIImage(systemName: "key.fill"), style: .plain, target: self, action: #selector(openActivation)),
+            UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), style: .plain, target: self, action: #selector(loadPreview)),
+        ]
+        let header = UILabel()
+        header.numberOfLines = 0
+        header.font = .systemFont(ofSize: 14)
+        header.text = "公告：Aix 内置源，未激活可浏览，下载需卡密激活。分类：最近更新 / 全部 / 插件 / 工具 / 应用 / 影音 / 游戏 / GitHub。点右上钥匙续费与兑换。"
+        header.frame = CGRect(x: 16, y: 0, width: view.bounds.width - 32, height: 72)
+        tableView.tableHeaderView = header
         loadPreview()
     }
 
@@ -576,7 +583,7 @@ final class XixAixPreviewViewController: UITableViewController, UISearchResultsU
         navigationController?.pushViewController(XixAixSourceViewController(), animated: true)
     }
 
-    private func loadPreview()
+    @objc private func loadPreview()
     {
         Task { @MainActor in
             do
@@ -605,10 +612,17 @@ final class XixAixPreviewViewController: UITableViewController, UISearchResultsU
     func updateSearchResults(for searchController: UISearchController)
     {
         let query = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
-        filtered = query.isEmpty ? apps : apps.filter {
-            $0.name.localizedCaseInsensitiveContains(query)
-                || ($0.subtitle ?? "").localizedCaseInsensitiveContains(query)
-                || ($0.bundleIdentifier ?? "").localizedCaseInsensitiveContains(query)
+        filtered = query.isEmpty ? apps : apps.filter { app in
+            if app.name.localizedCaseInsensitiveContains(query)
+                || (app.subtitle ?? "").localizedCaseInsensitiveContains(query)
+                || (app.bundleIdentifier ?? "").localizedCaseInsensitiveContains(query) { return true }
+            let mutable = NSMutableString(string: app.name)
+            CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
+            CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
+            let pinyin = (mutable as String).replacingOccurrences(of: " ", with: "")
+            let initials = pinyin.split(separator: " ").compactMap { $0.first }.map(String.init).joined()
+            return pinyin.localizedCaseInsensitiveContains(query)
+                || initials.localizedCaseInsensitiveContains(query)
         }
         tableView.reloadData()
     }
