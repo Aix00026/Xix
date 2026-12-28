@@ -17,6 +17,7 @@ import UIKit
 import CoreData
 import UniformTypeIdentifiers
 import PhotosUI
+import SideSign
 
 final class AppsViewController: UIViewController
 {

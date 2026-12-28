@@ -87,7 +87,7 @@ final class XixChristmasHeaderView: UIView
         backgroundColor = .clear
         isOpaque = false
 
-        titleLabel.text = "Xix"
+        titleLabel.text = "" // 标志已含 Xix，不重复文字
         titleLabel.font = .systemFont(ofSize: 40, weight: .bold)
         titleLabel.textColor = .white
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
