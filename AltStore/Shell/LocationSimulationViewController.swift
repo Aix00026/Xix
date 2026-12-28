@@ -19,6 +19,7 @@
 
 import MapKit
 import UIKit
+import UniformTypeIdentifiers
 
 final class LocationSimulationViewController: UIViewController
 {
@@ -28,6 +29,7 @@ final class LocationSimulationViewController: UIViewController
         case status
         case coordinates
         case map
+        case route
         case presets
         case control
         case helper
@@ -40,6 +42,7 @@ final class LocationSimulationViewController: UIViewController
             case .status: return NSLocalizedString("Current Status", comment: "")
             case .coordinates: return NSLocalizedString("Coordinates", comment: "")
             case .map: return NSLocalizedString("Map", comment: "")
+            case .route: return "路线模拟"
             case .presets: return NSLocalizedString("Preset Locations", comment: "")
             case .control: return NSLocalizedString("Virtual Location", comment: "")
             case .helper: return NSLocalizedString("Location Helper", comment: "")
@@ -57,7 +60,9 @@ final class LocationSimulationViewController: UIViewController
             case .coordinates:
                 return NSLocalizedString("Coordinates are WGS-84. Places inside China may appear offset by a few hundred meters in Apple Maps (GCJ-02 coordinate difference); this is normal.", comment: "")
             case .map:
-                return NSLocalizedString("Tap the map to drop a pin, then start the simulation.", comment: "")
+                return "点按地图或拖动大头针选点，再开始模拟。"
+            case .route:
+                return "选好起点终点和速度后开始，位置会沿路线移动；也可以导入 GPX 轨迹按轨迹走。开始模拟会自动开启回环隧道，停止时自动关闭。"
             case .presets:
                 return nil
             case .control:
@@ -72,6 +77,22 @@ final class LocationSimulationViewController: UIViewController
     private enum StatusRow: Int, CaseIterable { case simulation, transport, helper, lastConfirmed }
     private enum CoordinateRow: Int, CaseIterable { case latitude, longitude }
     private enum MapRow: Int, CaseIterable { case search, map }
+    private enum RouteRow: Int, CaseIterable { case startPoint, endPoint, mode, speed, startRoute, stopRoute, importGPX }
+    private enum RouteMode: String, CaseIterable
+    {
+        case walking = "步行"
+        case cycling = "骑行"
+        case driving = "驾车"
+        var defaultSpeedKmh: Double
+        {
+            switch self { case .walking: return 5; case .cycling: return 15; case .driving: return 40 }
+        }
+        var transportType: MKDirectionsTransportType
+        {
+            // MapKit 没有骑行路线，骑行借用驾车路线按骑行速度走。
+            switch self { case .walking: return .walking; case .cycling, .driving: return .automobile }
+        }
+    }
     private enum ControlRow: Int, CaseIterable { case start, stop }
     private enum HelperRow: Int, CaseIterable { case address, test }
 
@@ -86,6 +107,12 @@ final class LocationSimulationViewController: UIViewController
     private var isWorking = false
     /// Display name of the place last picked from the map or search, if any.
     private var pickedPlaceName: String?
+    private var routeStart: SimulatedLocation?
+    private var routeEnd: SimulatedLocation?
+    private var routeMode: RouteMode = .walking
+    private var routeSpeedKmh: Double = 5
+    private var routeTask: Task<Void, Never>?
+    private var isRouteRunning = false
     /// The visible map cell, so coordinate edits elsewhere can move the pin.
     private weak var mapCell: MapPickerCell?
     /// Foreground re-verification: returning to the app re-checks the
@@ -369,6 +396,7 @@ final class LocationSimulationViewController: UIViewController
             defer { self.setWorking(false) }
             do
             {
+                await self.setLoopbackEnabled(true)
                 let transport = try await LocationSimulationManager.shared.setLocation(location)
                 ToastView(text: NSLocalizedString("Location simulation started", comment: ""),
                           detailText: "\(location.coordinateText) · \(transport.displayName)").show(in: self)
@@ -391,7 +419,10 @@ final class LocationSimulationViewController: UIViewController
             defer { self.setWorking(false) }
             do
             {
+                self.routeTask?.cancel()
+                self.isRouteRunning = false
                 try await LocationSimulationManager.shared.clearLocation()
+                await self.setLoopbackEnabled(false)
                 ToastView(text: NSLocalizedString("Location simulation stopped", comment: ""), detailText: nil).show(in: self)
             }
             catch
@@ -400,6 +431,245 @@ final class LocationSimulationViewController: UIViewController
             }
             self.refreshStatus()
         }
+    }
+
+    // MARK: - 回环隧道自动开关
+
+    /// 开始模拟自动开回环（本机回环模式 + 启动代理），停止自动关。
+    private func setLoopbackEnabled(_ enabled: Bool) async
+    {
+        ConnectionConfig.shared.useLocalVPN = enabled
+        if enabled
+        {
+            try? await startEMProxy()
+            await bindConnectionConfig()
+            await minimuxer.network.refreshEndpoint()
+        }
+        else
+        {
+            try? await stopEMProxy()
+            await bindConnectionConfig()
+        }
+    }
+
+    // MARK: - 路线模拟 / GPX
+
+    private func routePointText(_ location: SimulatedLocation?) -> String
+    {
+        location?.coordinateText ?? "未设置"
+    }
+
+    private func pickRoutePoint(isStart: Bool)
+    {
+        let alert = UIAlertController(
+            title: isStart ? "设置起点" : "设置终点",
+            message: "输入经纬度（纬度,经度），或用上面单点定位的坐标。",
+            preferredStyle: .alert)
+        alert.addTextField { textField in
+            textField.placeholder = "37.54469,121.36857"
+            textField.keyboardType = .numbersAndPunctuation
+            textField.autocapitalizationType = .none
+            textField.autocorrectionType = .no
+        }
+        alert.addAction(UIAlertAction(title: "用当前坐标", style: .default) { [weak self] _ in
+            guard let self, let location = self.enteredLocation else
+            {
+                ToastView(text: "先在上面填好坐标或在地图上选点", detailText: nil).show(in: self)
+                return
+            }
+            if isStart { self.routeStart = location } else { self.routeEnd = location }
+            self.tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+        })
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let text = alert.textFields?.first?.text ?? ""
+            let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            guard parts.count == 2 else
+            {
+                ToastView(text: "经纬度格式不对", detailText: "例：37.54469,121.36857").show(in: self)
+                return
+            }
+            let location = SimulatedLocation(latitude: parts[0], longitude: parts[1], name: nil)
+            guard location.isValid else
+            {
+                ToastView(text: "经纬度超出范围", detailText: nil).show(in: self)
+                return
+            }
+            if isStart { self.routeStart = location } else { self.routeEnd = location }
+            self.tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func pickRouteMode()
+    {
+        let alert = UIAlertController(title: "出行方式", message: nil, preferredStyle: .actionSheet)
+        for mode in RouteMode.allCases
+        {
+            alert.addAction(UIAlertAction(title: mode.rawValue, style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.routeMode = mode
+                self.routeSpeedKmh = mode.defaultSpeedKmh
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self.tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let popover = alert.popoverPresentationController
+        {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        present(alert, animated: true)
+    }
+
+    private func pickRouteSpeed()
+    {
+        let alert = UIAlertController(title: "移动速度", message: "单位：公里/小时", preferredStyle: .alert)
+        alert.addTextField { textField in
+            textField.text = String(Int(self.routeSpeedKmh))
+            textField.keyboardType = .decimalPad
+        }
+        alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self] _ in
+            guard let self, let value = Double(alert.textFields?.first?.text ?? ""), value > 0, value <= 200 else
+            {
+                ToastView(text: "速度不对", detailText: "填 1 到 200 之间的数字").show(in: self)
+                return
+            }
+            self.routeSpeedKmh = value
+            self.tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+        })
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func startRouteTapped()
+    {
+        guard !isRouteRunning else { return }
+        guard let start = routeStart ?? enteredLocation, let end = routeEnd else
+        {
+            ToastView(text: "先设置起点和终点", detailText: nil).show(in: self)
+            return
+        }
+        routeStart = start
+        setWorking(true)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.setWorking(false) }
+            let points = await self.routePoints(from: start, to: end)
+            guard points.count >= 2 else
+            {
+                ToastView(text: "路线规划失败", detailText: "换个起终点或检查网络再试").show(in: self)
+                return
+            }
+            self.runRoute(points: points)
+        }
+    }
+
+    /// 用 MapKit 规划路线取折线点；规划不到就退回起终点直线。
+    private func routePoints(from start: SimulatedLocation, to end: SimulatedLocation) async -> [SimulatedLocation]
+    {
+        let request = MKDirections.Request()
+        request.source = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: start.latitude, longitude: start.longitude)))
+        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: end.latitude, longitude: end.longitude)))
+        request.transportType = routeMode.transportType
+        if let response = try? await MKDirections(request: request).calculate(),
+           let route = response.routes.first
+        {
+            var coordinates = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid, count: route.polyline.pointCount)
+            route.polyline.getCoordinates(&coordinates, range: NSRange(location: 0, length: route.polyline.pointCount))
+            let points = coordinates.map { SimulatedLocation(latitude: $0.latitude, longitude: $0.longitude, name: nil) }
+            if points.count >= 2 { return points }
+        }
+        return [start, end]
+    }
+
+    /// 沿折线按速度推进，每秒把新位置发给现有定位服务。
+    private func runRoute(points: [SimulatedLocation])
+    {
+        routeTask?.cancel()
+        isRouteRunning = true
+        tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let speedMetersPerSecond = max(routeSpeedKmh, 0.1) * 1000 / 3600
+        routeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.setLoopbackEnabled(true)
+            ToastView(text: "路线模拟已开始", detailText: "\(self.routeMode.rawValue) · \(Int(self.routeSpeedKmh)) 公里/小时").show(in: self)
+            var segment = 0
+            var traveledInSegment: Double = 0
+            while !Task.isCancelled, segment < points.count - 1
+            {
+                let from = points[segment]
+                let to = points[segment + 1]
+                let segmentLength = CLLocation(latitude: from.latitude, longitude: from.longitude)
+                    .distance(from: CLLocation(latitude: to.latitude, longitude: to.longitude))
+                if segmentLength < 0.5
+                {
+                    segment += 1
+                    traveledInSegment = 0
+                    continue
+                }
+                traveledInSegment += speedMetersPerSecond
+                let fraction = min(traveledInSegment / segmentLength, 1)
+                let current = SimulatedLocation(
+                    latitude: from.latitude + (to.latitude - from.latitude) * fraction,
+                    longitude: from.longitude + (to.longitude - from.longitude) * fraction,
+                    name: nil)
+                do
+                {
+                    _ = try await LocationSimulationManager.shared.setLocation(current)
+                    self.latitudeText = String(current.latitude)
+                    self.longitudeText = String(current.longitude)
+                    self.mapCell?.showPin(at: CLLocationCoordinate2D(latitude: current.latitude, longitude: current.longitude),
+                                          title: nil, centerMap: false, animated: true)
+                }
+                catch
+                {
+                    ToastView(error: error).show(in: self.view)
+                    break
+                }
+                if fraction >= 1
+                {
+                    segment += 1
+                    traveledInSegment = 0
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            if !Task.isCancelled
+            {
+                ToastView(text: "已到达终点", detailText: nil).show(in: self)
+            }
+            self.isRouteRunning = false
+            self.tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+            self.refreshStatus()
+        }
+    }
+
+    private func stopRouteTapped()
+    {
+        routeTask?.cancel()
+        routeTask = nil
+        isRouteRunning = false
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await LocationSimulationManager.shared.clearLocation()
+            await self.setLoopbackEnabled(false)
+            ToastView(text: "路线模拟已停止", detailText: "已恢复真实位置，回环隧道已关闭").show(in: self)
+            self.tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+            self.refreshStatus()
+        }
+    }
+
+    private func importGPXTapped()
+    {
+        let types = [UTType(filenameExtension: "gpx"), .xml, .data].compactMap { $0 }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: true)
     }
 
     private func presetTapped(_ preset: SimulatedLocation)
@@ -486,6 +756,7 @@ extension LocationSimulationViewController: UITableViewDataSource, UITableViewDe
         case .status: return StatusRow.allCases.count
         case .coordinates: return CoordinateRow.allCases.count
         case .map: return MapRow.allCases.count
+        case .route: return RouteRow.allCases.count
         case .presets: return LocationPresets.all.count
         case .control: return ControlRow.allCases.count
         case .helper: return HelperRow.allCases.count
@@ -611,6 +882,34 @@ extension LocationSimulationViewController: UITableViewDataSource, UITableViewDe
                 title: NSLocalizedString("Search Address", comment: ""),
                 value: pickedPlaceName)
 
+        case .route:
+            switch RouteRow(rawValue: indexPath.row)
+            {
+            case .startPoint:
+                cell.configure(iconSystemName: "flag.fill", iconTint: accent,
+                               title: "起点", value: routePointText(routeStart ?? enteredLocation))
+            case .endPoint:
+                cell.configure(iconSystemName: "flag.checkered", iconTint: accent,
+                               title: "终点", value: routePointText(routeEnd))
+            case .mode:
+                cell.configure(iconSystemName: "figure.walk", iconTint: accent,
+                               title: "出行方式", value: routeMode.rawValue)
+            case .speed:
+                cell.configure(iconSystemName: "speedometer", iconTint: accent,
+                               title: "移动速度", value: "\(Int(routeSpeedKmh)) 公里/小时")
+            case .startRoute:
+                cell.configure(iconSystemName: "play.fill", iconTint: accent,
+                               title: isRouteRunning ? "路线模拟进行中…" : "开始路线模拟")
+            case .stopRoute:
+                cell.configure(iconSystemName: "stop.fill", iconTint: ShellTheme.expiredRed,
+                               title: "停止路线模拟")
+            case .importGPX:
+                cell.configure(iconSystemName: "square.and.arrow.down", iconTint: accent,
+                               title: "导入 GPX 轨迹并开始")
+            case .none:
+                break
+            }
+
         case .presets:
             let preset = LocationPresets.all[indexPath.row]
             cell.configureInfo(
@@ -667,6 +966,18 @@ extension LocationSimulationViewController: UITableViewDataSource, UITableViewDe
             if MapRow(rawValue: indexPath.row) == .search
             {
                 searchTapped()
+            }
+        case .route:
+            switch RouteRow(rawValue: indexPath.row)
+            {
+            case .startPoint: pickRoutePoint(isStart: true)
+            case .endPoint: pickRoutePoint(isStart: false)
+            case .mode: pickRouteMode()
+            case .speed: pickRouteSpeed()
+            case .startRoute: startRouteTapped()
+            case .stopRoute: stopRouteTapped()
+            case .importGPX: importGPXTapped()
+            case .none: break
             }
         case .presets:
             presetTapped(LocationPresets.all[indexPath.row])
@@ -828,7 +1139,7 @@ private final class CoordinateInputCell: ShellCardCell
 /// permission prompt and an Info.plist usage string for no benefit here.
 /// Needs proper testing on a real device: tap-to-pin, pan/zoom inside the
 /// table row, and the pin surviving cell reuse while scrolling.
-private final class MapPickerCell: ShellCardCell
+private final class MapPickerCell: ShellCardCell, MKMapViewDelegate
 {
     static let reuseIdentifier = "MapPickerCell"
 
@@ -846,6 +1157,7 @@ private final class MapPickerCell: ShellCardCell
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(mapTapped(_:)))
         mapView.addGestureRecognizer(tap)
+        mapView.delegate = self
         return mapView
     }()
 
@@ -931,6 +1243,31 @@ private final class MapPickerCell: ShellCardCell
                                                  longitudinalMeters: 50_000),
                               animated: animated)
         }
+    }
+
+    func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView?
+    {
+        guard annotation is MKPointAnnotation else { return nil }
+        let identifier = "XixLocationPin"
+        let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+            ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+        view.annotation = annotation
+        view.isDraggable = true
+        view.canShowCallout = false
+        return view
+    }
+
+    func mapView(_ mapView: MKMapView,
+                 annotationView view: MKAnnotationView,
+                 didChange newState: MKAnnotationView.DragState,
+                 fromOldState oldState: MKAnnotationView.DragState)
+    {
+        // 拖动大头针选点：松手时把新坐标填回单点定位。
+        guard newState == .ending || newState == .canceling,
+              let coordinate = view.annotation?.coordinate,
+              CLLocationCoordinate2DIsValid(coordinate) else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onPinDropped?(coordinate)
     }
 
     @objc private func mapTapped(_ gesture: UITapGestureRecognizer)
@@ -1154,6 +1491,63 @@ extension LocationSearchViewController: UITableViewDataSource, UITableViewDelega
     {
         tableView.deselectRow(at: indexPath, animated: true)
         resolve(completions[indexPath.row])
+    }
+}
+
+// MARK: - GPX 导入
+
+extension LocationSimulationViewController: UIDocumentPickerDelegate
+{
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL])
+    {
+        guard let url = urls.first else { return }
+        // asCopy 打开的是本机副本，不依赖 security-scoped 访问。
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else
+        {
+            ToastView(text: "GPX 文件读不了", detailText: nil).show(in: self)
+            return
+        }
+        let points = XixGPXParser.parse(data: data)
+        guard points.count >= 2 else
+        {
+            ToastView(text: "GPX 里没有轨迹点", detailText: "换一个带轨迹的 GPX 文件再试").show(in: self)
+            return
+        }
+        routeStart = points.first
+        routeEnd = points.last
+        tableView.reloadSections(IndexSet(integer: Section.route.rawValue), with: .none)
+        ToastView(text: "已导入 GPX 轨迹", detailText: "共 \(points.count) 个点，开始模拟").show(in: self)
+        runRoute(points: points)
+    }
+}
+
+/// 极简 GPX 解析：收集 trkpt / rtept / wpt 的 lat/lon。
+private final class XixGPXParser: NSObject, XMLParserDelegate
+{
+    private var points: [SimulatedLocation] = []
+
+    static func parse(data: Data) -> [SimulatedLocation]
+    {
+        let delegate = XixGPXParser()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.parse()
+        return delegate.points
+    }
+
+    func parser(_ parser: XMLParser,
+                didStartElement elementName: String,
+                namespaceURI: String?,
+                qualifiedName qName: String?,
+                attributes attributeDict: [String: String] = [:])
+    {
+        guard ["trkpt", "rtept", "wpt"].contains(elementName),
+              let lat = attributeDict["lat"].flatMap(Double.init),
+              let lon = attributeDict["lon"].flatMap(Double.init) else { return }
+        let location = SimulatedLocation(latitude: lat, longitude: lon, name: nil)
+        if location.isValid { points.append(location) }
     }
 }
 #endif

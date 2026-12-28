@@ -96,6 +96,13 @@ final class PendingIPAStore
         return image
     }
 
+    /// Size in bytes of one pending .ipa file (0 when missing).
+    func fileSize(for item: PendingIPA) -> Int64
+    {
+        let url = ipaURL(for: item)
+        return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { Int64($0) } ?? 0
+    }
+
     /// Total bytes used by the pending queue (ipa + icon files).
     func totalSize() -> Int64
     {
