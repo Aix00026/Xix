@@ -16,6 +16,7 @@
 import UIKit
 import CoreData
 import UniformTypeIdentifiers
+import PhotosUI
 
 final class AppsViewController: UIViewController
 {
@@ -815,7 +816,22 @@ final class AppsViewController: UIViewController
 
     private func installPendingConfirmed(_ item: PendingIPA)
     {
-        let ipaURL = PendingIPAStore.shared.ipaURL(for: item)
+        // 签名前可改名字 / 图标 / Bundle ID（多开）
+        let customize = XixSignCustomizeViewController(item: item) { [weak self] customizedURL in
+            guard let self else { return }
+            self.installIPA(url: customizedURL ?? PendingIPAStore.shared.ipaURL(for: item), item: item)
+        }
+        customize.modalPresentationStyle = .pageSheet
+        if let sheet = customize.sheetPresentationController
+        {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(customize, animated: true)
+    }
+
+    private func installIPA(url ipaURL: URL, item: PendingIPA)
+    {
         InstallAppDialog.present(ipaURL: ipaURL, from: self) { [weak self] in
             guard let self else { return }
             tableView.reloadData()
@@ -1257,3 +1273,175 @@ private final class SegmentedTabsView: UIView
     }
 }
 #endif
+
+
+// MARK: - 签名前改名 / 图标 / Bundle ID
+
+final class XixSignCustomizeViewController: UIViewController, PHPickerViewControllerDelegate
+{
+    private let item: PendingIPA
+    private let completion: (URL?) -> Void
+    private let nameField = UITextField()
+    private let bundleField = UITextField()
+    private let iconView = UIImageView()
+    private var pickedIcon: UIImage?
+    private let statusLabel = UILabel()
+
+    init(item: PendingIPA, completion: @escaping (URL?) -> Void)
+    {
+        self.item = item
+        self.completion = completion
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad()
+    {
+        super.viewDidLoad()
+        view.backgroundColor = ShellTheme.background
+        let title = UILabel()
+        title.text = "签名设置"
+        title.font = .systemFont(ofSize: 22, weight: .bold)
+        iconView.image = PendingIPAStore.shared.icon(for: item)
+        iconView.contentMode = .scaleAspectFill
+        iconView.layer.cornerRadius = 16
+        iconView.clipsToBounds = true
+        iconView.isUserInteractionEnabled = true
+        iconView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pickIcon)))
+        let iconHint = UILabel()
+        iconHint.text = "点图标从相册换图"
+        iconHint.font = .systemFont(ofSize: 13)
+        iconHint.textColor = ShellTheme.secondaryText
+        nameField.text = item.name
+        nameField.placeholder = "应用名字"
+        bundleField.text = item.bundleIdentifier
+        bundleField.placeholder = "Bundle ID（多开改这里）"
+        bundleField.autocapitalizationType = .none
+        bundleField.autocorrectionType = .no
+        for field in [nameField, bundleField]
+        {
+            field.borderStyle = .roundedRect
+            field.backgroundColor = ShellTheme.card
+            field.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        }
+        statusLabel.font = .systemFont(ofSize: 13)
+        statusLabel.textColor = ShellTheme.secondaryText
+        statusLabel.numberOfLines = 0
+        statusLabel.text = "不改就直接点开始签名。改 Bundle ID 可以多开，付费证书须覆盖新 ID。"
+        let signButton = UIButton(type: .system)
+        signButton.setTitle("开始签名", for: .normal)
+        signButton.backgroundColor = .black
+        signButton.setTitleColor(.white, for: .normal)
+        signButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        signButton.layer.cornerRadius = 14
+        signButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        signButton.addTarget(self, action: #selector(signTapped), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [title, iconView, iconHint, nameField, bundleField, statusLabel, signButton])
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.alignment = .fill
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        iconView.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 72).isActive = true
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+        ])
+    }
+
+    @objc private func pickIcon()
+    {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult])
+    {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider,
+              provider.canLoadObject(ofClass: UIImage.self) else { return }
+        provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+            DispatchQueue.main.async {
+                if let image = object as? UIImage
+                {
+                    self?.pickedIcon = image
+                    self?.iconView.image = image
+                }
+            }
+        }
+    }
+
+    @objc private func signTapped()
+    {
+        let newName = (nameField.text ?? "").trimmingCharacters(in: .whitespaces)
+        let newBundle = (bundleField.text ?? "").trimmingCharacters(in: .whitespaces)
+        let changed = newName != item.name || newBundle != item.bundleIdentifier || pickedIcon != nil
+        guard changed else
+        {
+            dismiss(animated: true) { self.completion(nil) }
+            return
+        }
+        statusLabel.text = "正在改包…"
+        let sourceURL = PendingIPAStore.shared.ipaURL(for: item)
+        let icon = pickedIcon
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = try? Self.rewriteIPA(at: sourceURL, name: newName, bundleID: newBundle, icon: icon)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let result
+                {
+                    self.dismiss(animated: true) { self.completion(result) }
+                }
+                else
+                {
+                    self.statusLabel.text = "改包失败，请检查 Bundle ID 格式后重试。"
+                }
+            }
+        }
+    }
+
+    private static func rewriteIPA(at ipaURL: URL, name: String, bundleID: String, icon: UIImage?) throws -> URL
+    {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("xix-custom-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        let appURL = try fm.unzipAppBundle(at: ipaURL, to: work)
+        let plistURL = appURL.appendingPathComponent("Info.plist")
+        let data = try Data(contentsOf: plistURL)
+        guard var plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { throw CocoaError(.fileReadCorruptFile) }
+        if !name.isEmpty
+        {
+            plist["CFBundleDisplayName"] = name
+            plist["CFBundleName"] = name
+        }
+        if !bundleID.isEmpty
+        {
+            plist["CFBundleIdentifier"] = bundleID
+        }
+        if let icon, let png = icon.pngData()
+        {
+            // 覆盖包内已有图标文件，并写入标准名
+            var names: [String] = ["AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "Icon.png"]
+            if let icons = plist["CFBundleIcons"] as? [String: Any],
+               let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+               let files = primary["CFBundleIconFiles"] as? [String]
+            {
+                names += files.map { $0.hasSuffix(".png") ? $0 : $0 + ".png" }
+            }
+            for file in Set(names)
+            {
+                try? png.write(to: appURL.appendingPathComponent(file))
+            }
+        }
+        let newData = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        try newData.write(to: plistURL)
+        return try fm.zipAppBundle(at: appURL)
+    }
+}
