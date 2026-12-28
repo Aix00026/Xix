@@ -5,17 +5,18 @@
 //  Created by Riley Testut on 3/17/20.
 //  Copyright © 2020 Riley Testut. All rights reserved.
 //
+//  Xix 源页：左上大标题只写「软件源」三字（无任何装饰），右上胶囊
+//  （下载中心 + 添加源），搜索框，「我的应用源」卡片列表；内置 Aix
+//  固定第一项、不可删、不可分享地址，点进 Aix 详情（本文件下半部）。
+//  普通自加源保留原有添加 / 删除 / 详情（storyboard segue 不动）。
+//  storyboard 仍以 collectionViewController 实例化本类，所以保留
+//  UICollectionViewController 壳与原 FetchedResults 数据源，界面用
+//  叠加的卡片表格呈现，collection 本身不滚动、不露面。
+//
 
 @preconcurrency import UIKit
 import CoreData
 import Nuke
-
-@objc(SourcesFooterView)
-private final class SourcesFooterView: TextCollectionReusableView
-{
-    @IBOutlet var activityIndicatorView: UIActivityIndicatorView!
-    @IBOutlet var textView: UITextView!
-}
 
 private extension UIAction.Identifier
 {
@@ -30,46 +31,60 @@ final class SourcesViewController: UICollectionViewController
             self.handleAddSourceDeepLink()
         }
     }
-    
+
     private lazy var dataSource = self.makeDataSource()
-    
+
     private weak var _installingApp: StoreApp?
-    
-    private var placeholderView: PlaceholderView!
-    private var placeholderViewButton: UIButton!
-    private var placeholderViewCenterYConstraint: NSLayoutConstraint!
-    
+
+    // Xix 源页界面
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private let emptyLabel = UILabel()
+    private let searchController = UISearchController(searchResultsController: nil)
+    private var searchQuery = ""
+
+    /// 内置 Aix 的应用数 / 图标：先用上次缓存，再拉 preview 更新。
+    private var aixAppCount: Int? = {
+        let count = UserDefaults.standard.integer(forKey: "xix.aixPreviewCount")
+        return count > 0 ? count : nil
+    }()
+    private var aixIconURL: URL? = UserDefaults.standard.string(forKey: "xix.aixPreviewIconURL")
+        .flatMap { URL(string: $0) }
+
+    private enum Row
+    {
+        case aix
+        case source(Source)
+    }
+
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        
-        // Ensure large titles
+
+        // 左上大标题就是「软件源」三个字，不要别的标题装饰。
         #if !os(tvOS)
         navigationController?.navigationBar.prefersLargeTitles = true
-        navigationItem.largeTitleDisplayMode = .automatic
+        navigationItem.largeTitleDisplayMode = .always
+        #endif
+        navigationItem.title = "软件源"
+        navigationItem.leftBarButtonItem = nil
+        navigationItem.leftBarButtonItems = nil
+
+        #if os(iOS)
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: makeCapsuleBarView())
         #endif
 
-        // Set title
-        navigationItem.title = "源"
-        #if os(iOS)
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Aix", style: .plain, target: self, action: #selector(openAixSource))
-        #endif
-        navigationController?.navigationBar.layoutMargins.left = 20
-        
         let layout = self.makeLayout()
         self.collectionView.collectionViewLayout = layout
-        
-        self.navigationController?.view.tintColor = .altPrimary
-        
+        self.navigationController?.view.tintColor = XixSourceUI.blue
+
         self.collectionView.register(AppBannerCollectionViewCell.self, forCellWithReuseIdentifier: CellContentGenericCellIdentifier)
-        
         self.collectionView.dataSource = self.dataSource
         self.collectionView.prefetchDataSource = self.dataSource
         self.dataSource.contentView = self.collectionView
         self.collectionView.allowsSelectionDuringEditing = false
-        
-        let backgroundView = UIView(frame: .zero)
-        backgroundView.backgroundColor = ShellTheme.background
+        self.collectionView.isScrollEnabled = false
+        self.collectionView.alwaysBounceVertical = false
+
         view.backgroundColor = ShellTheme.background
         collectionView.backgroundColor = ShellTheme.background
         navigationController?.view.backgroundColor = ShellTheme.background
@@ -77,76 +92,441 @@ final class SourcesViewController: UICollectionViewController
         navAppearance.configureWithOpaqueBackground()
         navAppearance.backgroundColor = ShellTheme.background
         navAppearance.shadowColor = .clear
+        navAppearance.titleTextAttributes = [.foregroundColor: ShellTheme.primaryText]
+        navAppearance.largeTitleTextAttributes = [.foregroundColor: ShellTheme.primaryText]
         navigationItem.standardAppearance = navAppearance
         navigationItem.scrollEdgeAppearance = navAppearance
         navigationItem.compactAppearance = navAppearance
-        self.collectionView.backgroundView = backgroundView
-        
-        self.placeholderView = PlaceholderView(frame: .zero)
-        self.placeholderView.translatesAutoresizingMaskIntoConstraints = false
-        self.placeholderView.textLabel.text = NSLocalizedString("Add More Sources!", comment: "")
-        self.placeholderView.detailTextLabel.text = NSLocalizedString("Sources determine what apps are available in SideStore. The more sources you add, the better your SideStore experience will be.\n\nDon’t know where to start? Try adding one of our Recommended Sources!", comment: "")
-        self.placeholderView.detailTextLabel.textAlignment = .natural
-        backgroundView.addSubview(self.placeholderView)
-        
-        let fontDescriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .title3).bolded()
-        self.placeholderView.textLabel.font = UIFont(descriptor: fontDescriptor, size: 0.0)
-        self.placeholderView.detailTextLabel.font = UIFont.preferredFont(forTextStyle: .body)
-        self.placeholderView.detailTextLabel.textAlignment = .natural
-        
-        self.placeholderViewButton = UIButton(type: .system, primaryAction: UIAction(title: NSLocalizedString("View Recommended Sources", comment: "")) { [weak self] _ in
-            self?.performSegue(withIdentifier: "addSource", sender: nil)
-        })
-        self.placeholderViewButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
-        self.placeholderView.stackView.spacing = 15
-        self.placeholderView.stackView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 15, leading: 15, bottom: 15, trailing: 15)
-        self.placeholderView.stackView.isLayoutMarginsRelativeArrangement = true
-        self.placeholderView.stackView.addArrangedSubview(self.placeholderViewButton)
-        
-        self.placeholderViewCenterYConstraint = self.placeholderView.safeAreaLayoutGuide.centerYAnchor.constraint(equalTo: backgroundView.centerYAnchor, constant: 0)
-        
+
+        // 搜索框：搜索应用或软件源
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.hidesNavigationBarDuringPresentation = false
+        searchController.searchBar.placeholder = "搜索应用或软件源"
+        searchController.searchBar.tintColor = XixSourceUI.blue
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
+
+        // 「我的应用源」卡片列表
+        tableView.backgroundColor = ShellTheme.background
+        tableView.separatorStyle = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(XixSourceCardCell.self, forCellReuseIdentifier: "XixSourceCardCell")
+        tableView.contentInsetAdjustmentBehavior = .never
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.addSubview(tableView)
         NSLayoutConstraint.activate([
-            self.placeholderViewCenterYConstraint,
-            self.placeholderView.centerXAnchor.constraint(equalTo: backgroundView.centerXAnchor),
-            self.placeholderView.leadingAnchor.constraint(equalTo: backgroundView.leadingAnchor),
-            self.placeholderView.trailingAnchor.constraint(equalTo: backgroundView.trailingAnchor),
-            
-            self.placeholderView.topAnchor.constraint(equalTo: self.placeholderView.stackView.topAnchor),
-            self.placeholderView.bottomAnchor.constraint(equalTo: self.placeholderView.stackView.bottomAnchor),
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: collectionView.frameLayoutGuide.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: collectionView.frameLayoutGuide.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: collectionView.frameLayoutGuide.bottomAnchor),
         ])
 
-        // self.navigationItem.rightBarButtonItem = self.editButtonItem
-        
+        emptyLabel.text = "没有找到相关应用或软件源"
+        emptyLabel.font = .systemFont(ofSize: 15)
+        emptyLabel.textColor = ShellTheme.secondaryText
+        emptyLabel.textAlignment = .center
+        emptyLabel.isHidden = true
+        tableView.backgroundView = emptyLabel
+
         NotificationCenter.default.addObserver(self, selector: #selector(SourcesViewController.showInstallingAppToastView(_:)), name: AppManager.willInstallAppFromNewSourceNotification, object: nil)
-        
+
+        self.update()
+        loadAixSummary()
+    }
+
+    override func viewWillAppear(_ animated: Bool)
+    {
+        super.viewWillAppear(animated)
+        // 激活状态 / 源列表可能在详情页变过，回来刷新一遍。
         self.update()
     }
-    
+
     override func viewDidAppear(_ animated: Bool)
     {
         super.viewDidAppear(animated)
-        
         self.handleAddSourceDeepLink()
     }
-    
-    override func viewDidLayoutSubviews() 
+
+    /// 右上胶囊：下载中心图标 + 加号添加源（去掉旧的 Aix 文字按钮）。
+    private func makeCapsuleBarView() -> UIView
     {
-        super.viewDidLayoutSubviews()
-        
-        // Vertically center placeholder view in gap below first item.
-        
-        let indexPath = IndexPath(item: 0, section: 0)
-        guard let layoutAttributes = self.collectionView.layoutAttributesForItem(at: indexPath) else { return }
-        
-        let maxY = layoutAttributes.frame.maxY
-        
-        let constant = maxY / 2
-        if self.placeholderViewCenterYConstraint.constant != constant
+        let capsule = UIView()
+        capsule.backgroundColor = ShellTheme.card
+        capsule.layer.cornerRadius = 18
+        capsule.layer.borderWidth = 0.5
+        capsule.layer.borderColor = ShellTheme.separator.cgColor
+
+        let downloadButton = UIButton(type: .system)
+        downloadButton.setImage(UIImage(systemName: "arrow.down.circle"), for: .normal)
+        downloadButton.tintColor = XixSourceUI.blue
+        downloadButton.accessibilityLabel = "下载中心"
+        downloadButton.addTarget(self, action: #selector(openDownloadCenter), for: .touchUpInside)
+
+        let addButton = UIButton(type: .system)
+        addButton.setImage(UIImage(systemName: "plus"), for: .normal)
+        addButton.tintColor = XixSourceUI.blue
+        addButton.accessibilityLabel = "添加软件源"
+        addButton.addTarget(self, action: #selector(addSourceTapped), for: .touchUpInside)
+
+        let divider = UIView()
+        divider.backgroundColor = ShellTheme.separator
+
+        for subview in [downloadButton, divider, addButton]
         {
-            self.placeholderViewCenterYConstraint.constant = constant
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            capsule.addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            capsule.widthAnchor.constraint(equalToConstant: 92),
+            capsule.heightAnchor.constraint(equalToConstant: 36),
+            downloadButton.leadingAnchor.constraint(equalTo: capsule.leadingAnchor),
+            downloadButton.topAnchor.constraint(equalTo: capsule.topAnchor),
+            downloadButton.bottomAnchor.constraint(equalTo: capsule.bottomAnchor),
+            downloadButton.widthAnchor.constraint(equalToConstant: 45),
+            divider.leadingAnchor.constraint(equalTo: downloadButton.trailingAnchor),
+            divider.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 0.5),
+            divider.heightAnchor.constraint(equalToConstant: 20),
+            addButton.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
+            addButton.trailingAnchor.constraint(equalTo: capsule.trailingAnchor),
+            addButton.topAnchor.constraint(equalTo: capsule.topAnchor),
+            addButton.bottomAnchor.constraint(equalTo: capsule.bottomAnchor),
+        ])
+        return capsule
+    }
+
+    @objc private func openDownloadCenter()
+    {
+        XixSourceUI.haptic()
+        XixSourceUI.presentHalfSheet(XixDownloadCenterViewController(), from: self)
+    }
+
+    @objc private func addSourceTapped()
+    {
+        XixSourceUI.haptic()
+        // 走原有添加源流程（storyboard 的 addSource segue）。
+        performSegue(withIdentifier: "addSource", sender: nil)
+    }
+
+    @objc func openAixSource()
+    {
+        XixSourceUI.haptic()
+        navigationController?.pushViewController(XixAixPreviewViewController(), animated: true)
+    }
+
+    // MARK: 列表数据
+
+    /// 普通自加源（内置 Aix 的专属源从这里剔除，由固定第一行代表，
+    /// 避免激活后列表里出现两个 Aix；它也因此没有删除 / 分享入口）。
+    private var ordinarySources: [Source]
+    {
+        let sources = self.dataSource.fetchedResultsController.fetchedObjects ?? []
+        return sources.filter {
+            $0.identifier != Source.altStoreIdentifier
+                && !XixProtectedSource.isProtectedSource(url: $0.sourceURL)
+        }
+    }
+
+    private var rows: [Row]
+    {
+        var result: [Row] = []
+        if aixMatchesSearch
+        {
+            result.append(.aix)
+        }
+        for source in ordinarySources where sourceMatchesSearch(source)
+        {
+            result.append(.source(source))
+        }
+        return result
+    }
+
+    private var aixMatchesSearch: Bool
+    {
+        let query = searchQuery.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return true }
+        return XixSourceUI.matches(query: query, texts: ["Aix", "软件源", "内置源"])
+    }
+
+    private func sourceMatchesSearch(_ source: Source) -> Bool
+    {
+        let query = searchQuery.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return true }
+        if XixSourceUI.matches(query: query, texts: [source.name, source.subtitle ?? ""])
+        {
+            return true
+        }
+        // 搜应用名也能找到它所在的源。
+        return source.apps.contains { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func update()
+    {
+        emptyLabel.isHidden = !rows.isEmpty
+        tableView.reloadData()
+    }
+
+    /// 拉 preview 拿 Aix 的应用数与图标（未激活也能显示真实数量）。
+    private func loadAixSummary()
+    {
+        Task { @MainActor in
+            guard let summary = try? await XixAixPreviewLoader.loadSummary() else { return }
+            self.aixAppCount = summary.appCount
+            self.aixIconURL = summary.iconURL
+            UserDefaults.standard.set(summary.appCount, forKey: "xix.aixPreviewCount")
+            if let iconURL = summary.iconURL
+            {
+                UserDefaults.standard.set(iconURL.absoluteString, forKey: "xix.aixPreviewIconURL")
+            }
+            self.update()
         }
     }
 }
+
+extension SourcesViewController: UISearchResultsUpdating
+{
+    func updateSearchResults(for searchController: UISearchController)
+    {
+        searchQuery = searchController.searchBar.text ?? ""
+        update()
+    }
+}
+
+extension SourcesViewController: UITableViewDataSource, UITableViewDelegate
+{
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
+    {
+        rows.count
+    }
+
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView?
+    {
+        let label = UILabel()
+        label.text = "我的应用源"
+        label.font = .systemFont(ofSize: 17, weight: .bold)
+        label.textColor = ShellTheme.primaryText
+        let container = UIView()
+        container.backgroundColor = ShellTheme.background
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+        ])
+        return container
+    }
+
+    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { 48 }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { 84 }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell
+    {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "XixSourceCardCell", for: indexPath) as! XixSourceCardCell
+        switch rows[indexPath.row]
+        {
+        case .aix:
+            let activated = XixAixSourceStore.isActivated
+            let countText = aixAppCount.map { "\($0) 个应用" } ?? "加载中…"
+            cell.configure(
+                name: "Aix",
+                subtitle: "\(countText) · 内置源",
+                iconURL: aixIconURL,
+                pillText: activated ? "已激活" : "未激活",
+                pillHighlighted: activated)
+        case .source(let source):
+            let numberOfApps = source.apps.filter { StoreApp.visibleAppsPredicate.evaluate(with: $0) }.count
+            var subtitle = "\(numberOfApps) 个应用"
+            if source.error != nil
+            {
+                subtitle += " · 更新出错"
+            }
+            else if let subtitleText = source.subtitle, !subtitleText.isEmpty
+            {
+                subtitle += " · \(subtitleText)"
+            }
+            cell.configure(
+                name: source.name,
+                subtitle: subtitle,
+                iconURL: source.effectiveIconURL,
+                pillText: nil,
+                pillHighlighted: false)
+        }
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
+    {
+        tableView.deselectRow(at: indexPath, animated: true)
+        XixSourceUI.haptic()
+        switch rows[indexPath.row]
+        {
+        case .aix:
+            openAixSource()
+        case .source(let source):
+            showSourceDetails(for: source)
+        }
+    }
+
+    /// 左滑删除只给普通自加源；内置 Aix 没有删除入口。
+    func tableView(_ tableView: UITableView,
+                   trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration?
+    {
+        guard case .source(let source) = rows[indexPath.row] else { return nil }
+        let removeAction = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, completion in
+            guard let self else { completion(false); return }
+            XixSourceUI.haptic(.medium)
+            self.remove(source, completionHandler: completion)
+        }
+        removeAction.image = UIImage(systemName: "trash.fill")
+        let config = UISwipeActionsConfiguration(actions: [removeAction])
+        config.performsFirstActionWithFullSwipe = false
+        return config
+    }
+
+    /// 长按菜单：普通源可看详情 / 删除；Aix 只有看详情，
+    /// 不提供分享 / 复制地址。
+    func tableView(_ tableView: UITableView,
+                   contextMenuConfigurationForRowAt indexPath: IndexPath,
+                   point: CGPoint) -> UIContextMenuConfiguration?
+    {
+        switch rows[indexPath.row]
+        {
+        case .aix:
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                UIMenu(children: [
+                    UIAction(title: "查看详情", image: UIImage(systemName: "chevron.right")) { _ in
+                        self?.openAixSource()
+                    },
+                ])
+            }
+        case .source(let source):
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                UIMenu(children: [
+                    UIAction(title: "查看详情", image: UIImage(systemName: "chevron.right")) { _ in
+                        self?.showSourceDetails(for: source)
+                    },
+                    UIAction(title: "删除源", image: UIImage(systemName: "trash"),
+                             attributes: .destructive) { _ in
+                        self?.remove(source)
+                    },
+                ])
+            }
+        }
+    }
+}
+
+/// 源列表卡片：图标 / 源名 / N 个应用，右侧可选状态胶囊与箭头。
+private final class XixSourceCardCell: UITableViewCell
+{
+    private let cardView = UIView()
+    private let iconView = UIImageView()
+    private let nameLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private let pillLabel = UILabel()
+    private var pillWidthConstraint: NSLayoutConstraint!
+    private let chevronView = UIImageView(image: UIImage(systemName: "chevron.right"))
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?)
+    {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        cardView.backgroundColor = ShellTheme.card
+        cardView.layer.cornerRadius = 16
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardView)
+
+        iconView.layer.cornerRadius = 13
+        iconView.clipsToBounds = true
+        iconView.backgroundColor = XixSourceUI.blue.withAlphaComponent(0.12)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(iconView)
+
+        nameLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        nameLabel.textColor = ShellTheme.primaryText
+        nameLabel.numberOfLines = 1
+        subtitleLabel.font = .systemFont(ofSize: 13)
+        subtitleLabel.textColor = ShellTheme.secondaryText
+        subtitleLabel.numberOfLines = 1
+
+        pillLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        pillLabel.textAlignment = .center
+        pillLabel.layer.cornerRadius = 11
+        pillLabel.clipsToBounds = true
+        pillLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        chevronView.tintColor = ShellTheme.secondaryText
+        chevronView.contentMode = .scaleAspectFit
+        chevronView.translatesAutoresizingMaskIntoConstraints = false
+
+        let textStack = UIStackView(arrangedSubviews: [nameLabel, subtitleLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 3
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(textStack)
+        cardView.addSubview(pillLabel)
+        cardView.addSubview(chevronView)
+
+        NSLayoutConstraint.activate([
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5),
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            iconView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
+            iconView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 52),
+            iconView.heightAnchor.constraint(equalToConstant: 52),
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
+            textStack.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: pillLabel.leadingAnchor, constant: -10),
+            pillLabel.trailingAnchor.constraint(equalTo: chevronView.leadingAnchor, constant: -8),
+            pillLabel.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            pillLabel.heightAnchor.constraint(equalToConstant: 22),
+            chevronView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            chevronView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            chevronView.widthAnchor.constraint(equalToConstant: 12),
+            chevronView.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        pillWidthConstraint = pillLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 52)
+        pillWidthConstraint.isActive = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(name: String, subtitle: String, iconURL: URL?,
+                   pillText: String?, pillHighlighted: Bool)
+    {
+        nameLabel.text = name
+        subtitleLabel.text = subtitle
+        if let pillText
+        {
+            pillLabel.isHidden = false
+            pillWidthConstraint.isActive = true
+            pillLabel.text = pillText
+            pillLabel.textColor = pillHighlighted ? .white : ShellTheme.secondaryText
+            pillLabel.backgroundColor = pillHighlighted
+                ? XixSourceUI.blue
+                : ShellTheme.separator
+        }
+        else
+        {
+            pillLabel.isHidden = true
+            pillLabel.text = nil
+            pillWidthConstraint.isActive = false
+        }
+        xixSetRemoteIcon(iconView, url: iconURL, placeholderSymbol: "tray.full.fill")
+    }
+}
+
+// MARK: - 底座源引擎接线（原有行为保留：添加 / 删除 / 详情 / 深链）
 
 private extension SourcesViewController
 {
@@ -157,88 +537,77 @@ private extension SourcesViewController
         configuration.showsSeparators = false
         #endif
         configuration.backgroundColor = .clear
-        
+
         #if !os(tvOS)
         configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
             guard let self else { return UISwipeActionsConfiguration(actions: []) }
-            
+
             let source = self.dataSource.item(at: indexPath)
             var actions: [UIContextualAction] = []
-            
+
             if source.identifier != Source.altStoreIdentifier && !XixProtectedSource.isProtectedSource(url: source.sourceURL)
             {
-                // Prevent users from removing AltStore source.
-                
+                // Prevent users from removing AltStore / built-in Aix source.
                 let removeAction = UIContextualAction(style: .destructive,
-                                                      title: NSLocalizedString("Remove", comment: "")) { _, _, completion in
+                                                      title: "删除") { _, _, completion in
                     self.remove(source, completionHandler: completion)
                 }
                 removeAction.image = UIImage(systemName: "trash.fill")
-                
                 actions.append(removeAction)
             }
-            
+
             if let error = source.error
             {
                 let viewErrorAction = UIContextualAction(style: .normal,
-                                                         title: NSLocalizedString("View Error", comment: "")) { _, _, completion in
+                                                         title: "查看错误") { _, _, completion in
                     self.present(error)
                     completion(true)
                 }
                 viewErrorAction.backgroundColor = .systemYellow
                 viewErrorAction.image = UIImage(systemName: "exclamationmark.circle.fill")
-                
                 actions.append(viewErrorAction)
             }
-            
+
             let config = UISwipeActionsConfiguration(actions: actions)
             config.performsFirstActionWithFullSwipe = false
-            
             return config
         }
         #endif
-        
+
         let layout = UICollectionViewCompositionalLayout.list(using: configuration)
         return layout
     }
-    
+
     func makeDataSource() -> FetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>
     {
-        // TODO: @mahee96: Need implementation to keep SideStore-Official source always on top
         let fetchRequest = Source.fetchRequest() as NSFetchRequest<Source>
         fetchRequest.predicate = NSPredicate(format: "%K != %@", #keyPath(Source.identifier), Source.altStoreIdentifier)
         fetchRequest.returnsObjectsAsFaults = false
         fetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \Source.name, ascending: true),
-                                        
-                                        // Can't sort by URLs or else app will crash.
-                                        // NSSortDescriptor(keyPath: \Source.sourceURL, ascending: true),
-                                        
                                         NSSortDescriptor(keyPath: \Source.identifier, ascending: true)]
-        
+
         let fetchedResultsController = NSFetchedResultsController(fetchRequest: fetchRequest, managedObjectContext: DatabaseManager.shared.viewContext, sectionNameKeyPath: nil, cacheName: nil)
         fetchedResultsController.delegate = self
-        
+
         let dataSource = FetchedResultsCollectionViewPrefetchingDataSource<Source, UIImage>(fetchedResultsController: fetchedResultsController)
         dataSource.proxy = self
         dataSource.cellConfigurationHandler = { [weak self] (cell, source, indexPath) in
             guard let self else { return }
-                        
+
+            // collection 本身不露面（界面是叠加的卡片表格），
+            // 这里保留原配置，保证数据源与预取行为不变。
             let cell = cell as! AppBannerCollectionViewCell
             cell.layoutMargins.top = 5
             cell.layoutMargins.bottom = 5
             cell.layoutMargins.left = self.view.layoutMargins.left
             cell.layoutMargins.right = self.view.layoutMargins.right
-            
             cell.bannerView.configure(for: source)
-            
             cell.bannerView.iconImageView.image = nil
             cell.bannerView.iconImageView.isIndicatingActivity = true
-            
+
             let numberOfApps = source.apps.filter { StoreApp.visibleAppsPredicate.evaluate(with: $0) }.count
-            
             UIView.performWithoutAnimation {
                 cell.bannerView.button.style = .custom
-                
                 let contentWidth: CGFloat
                 if let error = source.error
                 {
@@ -247,7 +616,6 @@ private extension SourcesViewController
                     cell.bannerView.button.setTitle(nil, for: .normal)
                     cell.bannerView.button.tintColor = .systemYellow.withAlphaComponent(0.75)
                     contentWidth = image?.size.width ?? 7.0
-                    
                     let action = UIAction(identifier: .showError) { _ in
                         self.present(error)
                     }
@@ -260,24 +628,22 @@ private extension SourcesViewController
                     cell.bannerView.button.setImage(nil, for: .normal)
                     cell.bannerView.button.setTitle(text, for: .normal)
                     cell.bannerView.button.tintColor = .white.withAlphaComponent(0.2)
-                    
                     let font = UIFont.boldSystemFont(ofSize: 14)
                     contentWidth = (text as NSString).size(withAttributes: [.font: font]).width
-                    
                     let action = UIAction(identifier: .showDetails) { _ in
                         self.showSourceDetails(for: source)
                     }
                     cell.bannerView.button.addAction(action, for: .primaryActionTriggered)
                     cell.bannerView.button.removeAction(identifiedBy: .showError, for: .primaryActionTriggered)
                 }
-                
+
                 var config = cell.bannerView.button.configuration ?? UIButton.Configuration.plain()
                 config.cornerStyle = .capsule
                 let horizontalPadding = max(0, (31.0 - contentWidth) / 2.0)
                 config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: horizontalPadding, bottom: 0, trailing: horizontalPadding)
                 cell.bannerView.button.configuration = config
             }
-            
+
             let dateText: String
             if let lastUpdatedDate = source.lastUpdatedDate
             {
@@ -285,19 +651,12 @@ private extension SourcesViewController
             }
             else
             {
-                dateText = NSLocalizedString("Never", comment: "")
+                dateText = "从未"
             }
-                            
-            let text = String(format: NSLocalizedString("Last Updated: %@", comment: ""), dateText)
-            cell.bannerView.subtitleLabel.text = text
+            cell.bannerView.subtitleLabel.text = "最近更新：\(dateText)"
             cell.bannerView.subtitleLabel.numberOfLines = 1
-            
-            let attributedOutput = AttributedString(localized: "^[\(numberOfApps) app](inflect: true)")
-            let numberOfAppsText = String(attributedOutput.characters)
-            
-            let accessibilityLabel = source.name + "\n" + text + ".\n" + numberOfAppsText
-            cell.bannerView.accessibilityLabel = accessibilityLabel
-                        
+            cell.bannerView.accessibilityLabel = source.name + "\n最近更新：\(dateText)。\n\(numberOfApps) 个应用"
+
             if source.identifier != Source.altStoreIdentifier && !XixProtectedSource.isProtectedSource(url: source.sourceURL)
             {
                 cell.accessories = [.delete(displayed: .whenEditing)]
@@ -306,10 +665,7 @@ private extension SourcesViewController
             {
                 cell.accessories = []
             }
-            
             cell.bannerView.accessibilityTraits.remove(.button)
-            
-            // Make sure refresh button is correct size.
             cell.layoutIfNeeded()
         }
         dataSource.prefetchHandler = { (source, indexPath) in
@@ -320,43 +676,37 @@ private extension SourcesViewController
             let cell = cell as! AppBannerCollectionViewCell
             cell.bannerView.iconImageView.isIndicatingActivity = false
             cell.bannerView.iconImageView.image = image
-            
             if let error = error
             {
                 debugLog("Error loading image: \(error)")
             }
         }
-        
+
         return dataSource
     }
-    
+
     @IBSegueAction
     func makeSourceDetailViewController(_ coder: NSCoder, sender: Any?) -> UIViewController?
     {
         guard let source = sender as? Source else { return nil }
-        
         let sourceDetailViewController = SourceDetailViewController(source: source, coder: coder)
         return sourceDetailViewController
     }
-    
+
     @IBAction
     func unwindFromAddSource(_ segue: UIStoryboardSegue)
     {
     }
-}
 
-private extension SourcesViewController
-{
     func handleAddSourceDeepLink()
     {
         Task {
             guard let url = self.deepLinkSourceURL, self.view.window != nil else { return }
-            
+
             // Only handle deep link once.
             self.deepLinkSourceURL = nil
-            
             self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
-            
+
             func finish(_ result: Result<Void, Error>)
             {
                 DispatchQueue.main.async {
@@ -364,20 +714,20 @@ private extension SourcesViewController
                     {
                     case .success: break
                     case .failure(let error) where error is CancellationError: break
-                        
+
                     case .failure(var error as SourceError):
-                        let title = String(format: NSLocalizedString("“%@” could not be added to SideStore.", comment: ""), error.$source.name)
+                        let title = "无法把「\(error.$source.name)」添加到 Xix。"
                         error.errorTitle = title
                         self.present(error)
-                        
+
                     case .failure(let error as NSError):
-                        self.present(error.withLocalizedTitle(NSLocalizedString("Unable to Add Source", comment: "")))
+                        self.present(error.withLocalizedTitle("无法添加软件源"))
                     }
-                    
+
                     self.navigationItem.leftBarButtonItem?.isIndicatingActivity = false
                 }
             }
-            
+
             let backgroundContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
             let source = try await AppManager.shared.fetchSource(sourceURL: url, managedObjectContext: backgroundContext)
             await MainActor.run {
@@ -394,26 +744,30 @@ private extension SourcesViewController
             transitionCoordinator.animate(alongsideTransition: nil) { _ in
                 self.present(error)
             }
-            
             return
         }
-        
+
         let nsError = error as NSError
         let title = nsError.localizedTitle // OK if nil.
         let message = [nsError.localizedDescription, nsError.localizedDebugDescription, nsError.localizedRecoverySuggestion].compactMap { $0 }.joined(separator: "\n\n")
-        
+
         let alertController = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alertController.addAction(.ok)
         self.present(alertController, animated: true, completion: nil)
     }
-    
+
     func remove(_ source: Source, completionHandler: ((Bool) -> Void)? = nil)
     {
+        // 内置 Aix 永不从这里删除（界面上也没有入口，双保险）。
+        guard !XixProtectedSource.isProtectedSource(url: source.sourceURL) else
+        {
+            completionHandler?(false)
+            return
+        }
         Task {
             do
             {
                 try await AppManager.shared.remove(source, presentingViewController: self)
-                
                 completionHandler?(true)
             }
             catch is CancellationError
@@ -427,49 +781,28 @@ private extension SourcesViewController
             }
         }
     }
-    
+
     func showSourceDetails(for source: Source)
     {
         self.performSegue(withIdentifier: "showSourceDetails", sender: source)
     }
-    
-    func update()
-    {
-        let sources = self.dataSource.fetchedResultsController.fetchedObjects ?? []
-        let hasOtherSources = sources.contains { $0.identifier != Source.altStoreIdentifier }
-        
-        if !hasOtherSources
-        {
-            // Show placeholder view
-            
-            self.placeholderView.isHidden = false
-            self.collectionView.alwaysBounceVertical = false
-            
-            self.setEditing(false, animated: true)
-        }
-        else
-        {
-            self.placeholderView.isHidden = true
-            self.collectionView.alwaysBounceVertical = true
-        }
-    }
-    
+
     @objc func showInstallingAppToastView(_ notification: Notification)
     {
         guard let app = notification.object as? StoreApp else { return }
         self._installingApp = app
-        
-        let text = String(format: NSLocalizedString("Downloading %@…", comment: ""), app.name)        
-        let toastView = ToastView(text: text, detailText: NSLocalizedString("Tap to view progress.", comment: ""))
+
+        let text = "正在下载 \(app.name)…"
+        let toastView = ToastView(text: text, detailText: "点按查看进度。")
         toastView.addTarget(self, action: #selector(SourcesViewController.showAppDetail), for: .touchUpInside)
         toastView.show(in: self)
     }
-    
+
     @objc func showAppDetail()
     {
         guard let app = self._installingApp else { return }
         self._installingApp = nil
-        
+
         let appViewController = AppViewController.makeAppViewController(app: app)
         self.navigationController?.pushViewController(appViewController, animated: true)
     }
@@ -480,7 +813,7 @@ extension SourcesViewController
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath)
     {
         self.collectionView.deselectItem(at: indexPath, animated: true)
-        
+
         let source = self.dataSource.item(at: indexPath)
         self.showSourceDetails(for: source)
     }
@@ -488,202 +821,1168 @@ extension SourcesViewController
 
 extension SourcesViewController: NSFetchedResultsControllerDelegate
 {
-    func controllerWillChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>) 
+    func controllerWillChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>)
     {
         self.dataSource.controllerWillChangeContent(controller)
     }
-    
-    func controllerDidChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>) 
+
+    func controllerDidChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>)
     {
         self.dataSource.controllerDidChangeContent(controller)
-        
         self.update()
     }
-    
-    func controller(_ controller: NSFetchedResultsController<NSFetchRequestResult>, didChange anObject: Any, at indexPath: IndexPath?, for type: NSFetchedResultsChangeType, newIndexPath: IndexPath?) 
+
+    func controller(_ controller: NSFetchedResultsController<NSFetchRequestResult>, didChange anObject: Any, at indexPath: IndexPath?, for type: NSFetchedResultsChangeType, newIndexPath: IndexPath?)
     {
         self.dataSource.controller(controller, didChange: anObject, at: indexPath, for: type, newIndexPath: newIndexPath)
     }
-    
-    func controller(_ controller: NSFetchedResultsController<NSFetchRequestResult>, didChange sectionInfo: NSFetchedResultsSectionInfo, atSectionIndex sectionIndex: Int, for type: NSFetchedResultsChangeType) 
+
+    func controller(_ controller: NSFetchedResultsController<NSFetchRequestResult>, didChange sectionInfo: NSFetchedResultsSectionInfo, atSectionIndex sectionIndex: Int, for type: NSFetchedResultsChangeType)
     {
         self.dataSource.controller(controller, didChange: sectionInfo, atSectionIndex: sectionIndex, for: type)
     }
 }
 
-
-extension SourcesViewController
-{
-    @objc func openAixSource()
-    {
-        navigationController?.pushViewController(XixAixPreviewViewController(), animated: true)
-    }
-}
-
-// MARK: - Aix 预览（未激活可浏览）
+// MARK: - Aix 详情（未激活可浏览全部，点「获取」才要卡密）
 //
-//  XixAixPreviewViewController.swift
-//  Xix：源页 Aix 入口。未激活也能浏览全部应用，点下载才要卡密。
-//
+// 数据来自公开 preview.json（只有名称 / 简介 / 图标 / 版本信息，
+// 没有下载地址）；真正的下载走激活后下发的专属源，地址不展示。
 
-
-private struct XixAixPreviewResponse: Decodable
+struct XixAixPreviewResponse: Decodable
 {
     struct App: Decodable
     {
-        struct Version: Decodable { let version: String?; let size: Int64? }
+        struct Version: Decodable
+        {
+            let version: String?
+            let date: String?
+            let size: Int64?
+            let minOSVersion: String?
+
+            private enum CodingKeys: String, CodingKey
+            {
+                case version, date, size, minOSVersion
+            }
+
+            // 容错解码：个别条目字段类型不齐时不拖垮整份 preview。
+            init(from decoder: Decoder) throws
+            {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                if let text = try? container.decodeIfPresent(String.self, forKey: .version)
+                {
+                    version = text
+                }
+                else if let number = try? container.decodeIfPresent(Double.self, forKey: .version)
+                {
+                    version = number.map { String($0) }
+                }
+                else
+                {
+                    version = nil
+                }
+                date = (try? container.decodeIfPresent(String.self, forKey: .date)) ?? nil
+                if let intSize = try? container.decodeIfPresent(Int64.self, forKey: .size)
+                {
+                    size = intSize
+                }
+                else if let doubleSize = try? container.decodeIfPresent(Double.self, forKey: .size)
+                {
+                    size = doubleSize.map { Int64($0) }
+                }
+                else
+                {
+                    size = nil
+                }
+                minOSVersion = (try? container.decodeIfPresent(String.self, forKey: .minOSVersion)) ?? nil
+            }
+        }
+
         let name: String
         let bundleIdentifier: String?
+        let developerName: String?
         let subtitle: String?
         let localizedDescription: String?
         let iconURL: URL?
+        let category: String?
         let versions: [Version]?
+
+        var latestVersion: Version? { versions?.first }
+
+        private enum CodingKeys: String, CodingKey
+        {
+            case name, bundleIdentifier, developerName, subtitle
+            case localizedDescription, iconURL, category, versions
+        }
+
+        init(from decoder: Decoder) throws
+        {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = (try? container.decode(String.self, forKey: .name)) ?? ""
+            bundleIdentifier = (try? container.decodeIfPresent(String.self, forKey: .bundleIdentifier)) ?? nil
+            developerName = (try? container.decodeIfPresent(String.self, forKey: .developerName)) ?? nil
+            subtitle = (try? container.decodeIfPresent(String.self, forKey: .subtitle)) ?? nil
+            localizedDescription = (try? container.decodeIfPresent(String.self, forKey: .localizedDescription)) ?? nil
+            iconURL = (try? container.decodeIfPresent(URL.self, forKey: .iconURL)) ?? nil
+            category = (try? container.decodeIfPresent(String.self, forKey: .category)) ?? nil
+            versions = (try? container.decodeIfPresent([Version].self, forKey: .versions)) ?? nil
+        }
     }
+
+    let name: String?
+    let subtitle: String?
+    let description: String?
+    let iconURL: URL?
     let apps: [App]
 }
 
-final class XixAixPreviewViewController: UITableViewController, UISearchResultsUpdating
+enum XixAixPreviewLoader
 {
-    private var apps: [XixAixPreviewResponse.App] = []
-    private var filtered: [XixAixPreviewResponse.App] = []
+    static let previewURL = URL(string: "https://aix00026.github.io/Aix/preview.json")!
+
+    struct Summary
+    {
+        let appCount: Int
+        let iconURL: URL?
+    }
+
+    private struct SummaryResponse: Decodable
+    {
+        struct CountOnly: Decodable {}
+        let iconURL: URL?
+        let apps: [CountOnly]
+    }
+
+    static func loadSummary() async throws -> Summary
+    {
+        var request = URLRequest(url: previewURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let response = try JSONDecoder().decode(SummaryResponse.self, from: data)
+        return Summary(appCount: response.apps.count, iconURL: response.iconURL)
+    }
+
+    static func load() async throws -> XixAixPreviewResponse
+    {
+        var request = URLRequest(url: previewURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, _) = try await URLSession.shared.data(for: request)
+        return try JSONDecoder().decode(XixAixPreviewResponse.self, from: data)
+    }
+
+    /// preview 里日期有 ISO8601（带 Z）和 yyyy-MM-dd 两种写法。
+    static func parseDate(_ raw: String?) -> Date?
+    {
+        guard let raw, !raw.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = iso.date(from: raw) { return date }
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: raw) { return date }
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.timeZone = TimeZone(secondsFromGMT: 0)
+        day.dateFormat = "yyyy-MM-dd"
+        return day.date(from: raw)
+    }
+}
+
+/// 详情页一行应用：预计算拼音键、分类、版本日期，搜索 / 过滤不重算。
+struct XixAixAppItem
+{
+    enum Bucket
+    {
+        case plugin   // 插件
+        case tool     // 工具
+        case app      // 应用
+        case media    // 影音
+        case game     // 游戏
+    }
+
+    let app: XixAixPreviewResponse.App
+    let pinyinFull: String
+    let pinyinInitials: String
+    let bucket: Bucket
+    let isGitHub: Bool
+    let versionDate: Date?
+
+    init(app: XixAixPreviewResponse.App)
+    {
+        self.app = app
+        let keys = XixSourceUI.pinyinKeys(for: app.name)
+        self.pinyinFull = keys.full
+        self.pinyinInitials = keys.initials
+        self.versionDate = XixAixPreviewLoader.parseDate(app.latestVersion?.date)
+
+        let category = (app.category ?? "").lowercased()
+        let haystack = [app.name, app.subtitle ?? "", app.localizedDescription ?? "",
+                        app.bundleIdentifier ?? "", app.developerName ?? ""]
+            .joined(separator: " ").lowercased()
+        func containsAny(_ keywords: [String]) -> Bool
+        {
+            keywords.contains { haystack.contains($0) }
+        }
+
+        // 先用 preview 的 category 字段，没有对应字段的分类（插件 /
+        // GitHub）再按名称与简介关键词归类。优先级：插件 > 游戏 >
+        // 影音 > 工具 > 应用，避免简介里一句「工具」把影音应用带偏。
+        if containsAny(["插件", "tweak", "注入", "hook", "越狱", "jailbreak", "trollstore", "巨魔"])
+        {
+            self.bucket = .plugin
+        }
+        else if category == "games" || containsAny(["游戏", "模拟器", "emulator"])
+        {
+            self.bucket = .game
+        }
+        else if ["entertainment", "photo-video", "music", "video"].contains(category)
+            || containsAny(["视频", "音乐", "播放", "影音", "电视", "直播", "电台", "音频", "漫画", "iptv", "movie", "player"])
+        {
+            self.bucket = .media
+        }
+        else if ["utilities", "developer", "developer-tools"].contains(category)
+            || containsAny(["工具", "文件管理", "下载器"])
+        {
+            self.bucket = .tool
+        }
+        else
+        {
+            self.bucket = .app
+        }
+
+        self.isGitHub = haystack.contains("github")
+            || (app.iconURL?.host?.contains("github") ?? false)
+    }
+
+    func matches(query: String) -> Bool
+    {
+        XixSourceUI.matches(
+            query: query,
+            texts: [app.name, app.subtitle ?? "", app.bundleIdentifier ?? "", app.developerName ?? ""],
+            keys: (full: pinyinFull, initials: pinyinInitials))
+    }
+
+    /// 卡片副行：版本 · 体积 · 日期（缺哪项省哪项）。
+    var metaText: String
+    {
+        var parts: [String] = []
+        if let version = app.latestVersion?.version, !version.isEmpty
+        {
+            parts.append("v\(version)")
+        }
+        if let size = XixSourceUI.sizeText(app.latestVersion?.size)
+        {
+            parts.append(size)
+        }
+        if let day = XixSourceUI.dayText(versionDate)
+        {
+            parts.append(day)
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+final class XixAixPreviewViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UISearchResultsUpdating
+{
+    private enum Category: CaseIterable
+    {
+        case recent, all, plugin, tool, app, media, game, github
+
+        var title: String
+        {
+            switch self
+            {
+            case .recent: return "最近更新"
+            case .all: return "全部"
+            case .plugin: return "插件"
+            case .tool: return "工具"
+            case .app: return "应用"
+            case .media: return "影音"
+            case .game: return "游戏"
+            case .github: return "GitHub"
+            }
+        }
+    }
+
+    private let tableView = UITableView(frame: .zero, style: .plain)
     private let searchController = UISearchController(searchResultsController: nil)
+    private let refreshControl = UIRefreshControl()
+    private let emptyLabel = UILabel()
+    private let loadingSpinner = UIActivityIndicatorView(style: .large)
+    private let loadingLabel = UILabel()
+    private let retryButton = XixSourceUI.blackCapsuleButton(title: "重新加载")
+
+    // 头部：源信息卡 / 公告 / 分类 / 应用计数
+    private let headerContainer = UIView()
+    private let infoIconView = UIImageView()
+    private let infoSubtitleLabel = UILabel()
+    private let infoSyncLabel = UILabel()
+    private let infoStatusLabel = UILabel()
+    private let infoCountLabel = UILabel()
+    private let announcementBodyLabel = UILabel()
+    private let announcementChevron = UIImageView(image: UIImage(systemName: "chevron.down"))
+    private let categoryScrollView = UIScrollView()
+    private let categoryStack = UIStackView()
+    private var categoryButtons: [UIButton] = []
+    private let countLabel = UILabel()
+
+    private var items: [XixAixAppItem] = []
+    private var filtered: [XixAixAppItem] = []
+    private var selectedCategory: Category = .all
+    private var searchQuery = ""
+    private var sourceSubtitle: String?
+    private var sourceIconURL: URL?
+    private var lastSyncDate: Date?
+    private var announcementExpanded = false
+    private var installedBundleIDs: Set<String> = []
+    private var isLoading = false
+    private var hasLoaded = false
+    private var loadFailed = false
 
     override func viewDidLoad()
     {
         super.viewDidLoad()
         title = "Aix"
+        navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = ShellTheme.background
-        tableView.backgroundColor = ShellTheme.background
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Cell")
+
+        // 右上：刷新 + 钥匙（数组首项最靠右，所以钥匙放前面）。
+        navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(image: UIImage(systemName: "key.fill"), style: .plain,
+                            target: self, action: #selector(openActivation)),
+            UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), style: .plain,
+                            target: self, action: #selector(refreshTapped)),
+        ]
+        navigationItem.rightBarButtonItems?.forEach { $0.tintColor = XixSourceUI.blue }
+
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = "搜索名称 / 拼音 / 首字母"
+        searchController.hidesNavigationBarDuringPresentation = false
+        searchController.searchBar.placeholder = "名称、拼音或首字母"
+        searchController.searchBar.tintColor = XixSourceUI.blue
         navigationItem.searchController = searchController
-        navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(image: UIImage(systemName: "key.fill"), style: .plain, target: self, action: #selector(openActivation)),
-            UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), style: .plain, target: self, action: #selector(loadPreview)),
-        ]
-        let header = UILabel()
-        header.numberOfLines = 0
-        header.font = .systemFont(ofSize: 14)
-        header.text = "公告：Aix 内置源，未激活可浏览，下载需卡密激活。分类：最近更新 / 全部 / 插件 / 工具 / 应用 / 影音 / 游戏 / GitHub。点右上钥匙续费与兑换。"
-        header.frame = CGRect(x: 16, y: 0, width: view.bounds.width - 32, height: 72)
-        tableView.tableHeaderView = header
+        navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
+
+        tableView.backgroundColor = ShellTheme.background
+        tableView.separatorStyle = .none
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.register(XixAixAppCell.self, forCellReuseIdentifier: "XixAixAppCell")
+        tableView.contentInsetAdjustmentBehavior = .never
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
+        refreshControl.tintColor = XixSourceUI.blue
+        refreshControl.addTarget(self, action: #selector(refreshTapped), for: .valueChanged)
+        tableView.refreshControl = refreshControl
+
+        emptyLabel.text = "没有找到相关应用"
+        emptyLabel.font = .systemFont(ofSize: 15)
+        emptyLabel.textColor = ShellTheme.secondaryText
+        emptyLabel.textAlignment = .center
+        emptyLabel.isHidden = true
+        tableView.backgroundView = emptyLabel
+
+        loadingSpinner.color = XixSourceUI.blue
+        loadingSpinner.hidesWhenStopped = true
+        loadingLabel.text = "正在加载 Aix 源…"
+        loadingLabel.font = .systemFont(ofSize: 15)
+        loadingLabel.textColor = ShellTheme.secondaryText
+        retryButton.isHidden = true
+        retryButton.addTarget(self, action: #selector(refreshTapped), for: .touchUpInside)
+        let loadingStack = UIStackView(arrangedSubviews: [loadingSpinner, loadingLabel, retryButton])
+        loadingStack.axis = .vertical
+        loadingStack.spacing = 12
+        loadingStack.alignment = .center
+        loadingStack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loadingStack)
+        NSLayoutConstraint.activate([
+            loadingStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            loadingStack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+
+        buildHeader()
+        tableView.tableHeaderView = headerContainer
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(progressDidChange),
+            name: AppManager.didChangeAppProgressNotification, object: nil)
+
+        refreshInstalledIDs()
         loadPreview()
     }
 
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
-        navigationItem.rightBarButtonItem?.title = XixAixSourceStore.isActivated ? "已激活" : "激活"
+        refreshInfoCard()
+        refreshInstalledIDs()
+        tableView.reloadData()
     }
 
-    @objc private func openActivation()
+    override func viewDidLayoutSubviews()
     {
-        navigationController?.pushViewController(XixAixSourceViewController(), animated: true)
+        super.viewDidLayoutSubviews()
+        layoutHeaderIfNeeded()
     }
 
-    @objc private func loadPreview()
+    // MARK: 头部搭建
+
+    private func buildHeader()
     {
+        // 源信息卡
+        let infoCard = UIView()
+        infoCard.backgroundColor = ShellTheme.card
+        infoCard.layer.cornerRadius = 16
+
+        infoIconView.layer.cornerRadius = 14
+        infoIconView.clipsToBounds = true
+        infoIconView.backgroundColor = XixSourceUI.blue.withAlphaComponent(0.12)
+        infoIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        let infoNameLabel = UILabel()
+        infoNameLabel.text = "Aix"
+        infoNameLabel.font = .systemFont(ofSize: 20, weight: .bold)
+        infoNameLabel.textColor = ShellTheme.primaryText
+
+        infoSubtitleLabel.font = .systemFont(ofSize: 13)
+        infoSubtitleLabel.textColor = ShellTheme.secondaryText
+        infoSubtitleLabel.numberOfLines = 1
+        infoSyncLabel.font = .systemFont(ofSize: 13)
+        infoSyncLabel.textColor = ShellTheme.secondaryText
+        infoStatusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        infoStatusLabel.textColor = XixSourceUI.blue
+
+        let infoTextStack = UIStackView(arrangedSubviews: [
+            infoNameLabel, infoSubtitleLabel, infoSyncLabel, infoStatusLabel,
+        ])
+        infoTextStack.axis = .vertical
+        infoTextStack.spacing = 3
+        infoTextStack.translatesAutoresizingMaskIntoConstraints = false
+
+        infoCountLabel.font = .systemFont(ofSize: 30, weight: .bold)
+        infoCountLabel.textColor = XixSourceUI.blue
+        infoCountLabel.textAlignment = .right
+        let infoCountUnitLabel = UILabel()
+        infoCountUnitLabel.text = "个应用"
+        infoCountUnitLabel.font = .systemFont(ofSize: 13)
+        infoCountUnitLabel.textColor = ShellTheme.secondaryText
+        infoCountUnitLabel.textAlignment = .right
+        let infoCountStack = UIStackView(arrangedSubviews: [infoCountLabel, infoCountUnitLabel])
+        infoCountStack.axis = .vertical
+        infoCountStack.spacing = 0
+        infoCountStack.alignment = .trailing
+        infoCountStack.translatesAutoresizingMaskIntoConstraints = false
+
+        infoCard.addSubview(infoIconView)
+        infoCard.addSubview(infoTextStack)
+        infoCard.addSubview(infoCountStack)
+        NSLayoutConstraint.activate([
+            infoIconView.leadingAnchor.constraint(equalTo: infoCard.leadingAnchor, constant: 14),
+            infoIconView.centerYAnchor.constraint(equalTo: infoCard.centerYAnchor),
+            infoIconView.widthAnchor.constraint(equalToConstant: 60),
+            infoIconView.heightAnchor.constraint(equalToConstant: 60),
+            infoTextStack.leadingAnchor.constraint(equalTo: infoIconView.trailingAnchor, constant: 12),
+            infoTextStack.topAnchor.constraint(equalTo: infoCard.topAnchor, constant: 14),
+            infoTextStack.bottomAnchor.constraint(equalTo: infoCard.bottomAnchor, constant: -14),
+            infoTextStack.trailingAnchor.constraint(lessThanOrEqualTo: infoCountStack.leadingAnchor, constant: -10),
+            infoCountStack.trailingAnchor.constraint(equalTo: infoCard.trailingAnchor, constant: -16),
+            infoCountStack.centerYAnchor.constraint(equalTo: infoCard.centerYAnchor),
+        ])
+
+        // 公告卡（展开 / 收起）
+        let announcementCard = UIView()
+        announcementCard.backgroundColor = ShellTheme.card
+        announcementCard.layer.cornerRadius = 16
+        let announcementTitle = UILabel()
+        announcementTitle.text = "公告"
+        announcementTitle.font = .systemFont(ofSize: 15, weight: .bold)
+        announcementTitle.textColor = ShellTheme.primaryText
+        announcementChevron.tintColor = ShellTheme.secondaryText
+        announcementChevron.contentMode = .scaleAspectFit
+        announcementBodyLabel.font = .systemFont(ofSize: 14)
+        announcementBodyLabel.textColor = ShellTheme.secondaryText
+        announcementBodyLabel.numberOfLines = 2
+        announcementBodyLabel.text = "欢迎使用 Aix 内置源：这里收录开源免费的 iOS 应用，每日自动检查更新。"
+            + "未激活可以浏览全部应用，点「获取」下载时需要输入源卡卡密激活；"
+            + "卡密与本机设备绑定，一张卡只能绑一台设备，续费点右上角钥匙兑换。"
+            + "内置源为专属使用，不提供分享或复制源网址。应用均为开源项目，"
+            + "个别游戏移植版需要自备正版文件，请按应用说明操作。"
+        let announcementHeader = UIStackView(arrangedSubviews: [announcementTitle, announcementChevron])
+        announcementHeader.axis = .horizontal
+        announcementHeader.alignment = .center
+        announcementTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let announcementStack = UIStackView(arrangedSubviews: [announcementHeader, announcementBodyLabel])
+        announcementStack.axis = .vertical
+        announcementStack.spacing = 6
+        announcementStack.translatesAutoresizingMaskIntoConstraints = false
+        announcementCard.addSubview(announcementStack)
+        NSLayoutConstraint.activate([
+            announcementStack.topAnchor.constraint(equalTo: announcementCard.topAnchor, constant: 12),
+            announcementStack.leadingAnchor.constraint(equalTo: announcementCard.leadingAnchor, constant: 14),
+            announcementStack.trailingAnchor.constraint(equalTo: announcementCard.trailingAnchor, constant: -14),
+            announcementStack.bottomAnchor.constraint(equalTo: announcementCard.bottomAnchor, constant: -12),
+            announcementChevron.widthAnchor.constraint(equalToConstant: 16),
+            announcementChevron.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        announcementCard.addGestureRecognizer(
+            UITapGestureRecognizer(target: self, action: #selector(announcementTapped)))
+        announcementCard.isUserInteractionEnabled = true
+
+        // 分类横滑
+        categoryScrollView.showsHorizontalScrollIndicator = false
+        categoryStack.axis = .horizontal
+        categoryStack.spacing = 8
+        categoryStack.alignment = .center
+        categoryStack.translatesAutoresizingMaskIntoConstraints = false
+        categoryScrollView.addSubview(categoryStack)
+        NSLayoutConstraint.activate([
+            categoryStack.topAnchor.constraint(equalTo: categoryScrollView.contentLayoutGuide.topAnchor),
+            categoryStack.leadingAnchor.constraint(equalTo: categoryScrollView.contentLayoutGuide.leadingAnchor),
+            categoryStack.trailingAnchor.constraint(equalTo: categoryScrollView.contentLayoutGuide.trailingAnchor),
+            categoryStack.bottomAnchor.constraint(equalTo: categoryScrollView.contentLayoutGuide.bottomAnchor),
+            categoryStack.heightAnchor.constraint(equalTo: categoryScrollView.frameLayoutGuide.heightAnchor),
+        ])
+        for (index, category) in Category.allCases.enumerated()
+        {
+            var config = UIButton.Configuration.filled()
+            config.title = category.title
+            config.cornerStyle = .capsule
+            config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = .systemFont(ofSize: 14, weight: .semibold)
+                return attributes
+            }
+            let button = UIButton(configuration: config)
+            button.tag = index
+            button.addTarget(self, action: #selector(categoryTapped(_:)), for: .touchUpInside)
+            categoryButtons.append(button)
+            categoryStack.addArrangedSubview(button)
+        }
+        refreshCategoryButtons()
+
+        countLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        countLabel.textColor = ShellTheme.primaryText
+        countLabel.text = "应用 共 0 个"
+
+        let headerStack = UIStackView(arrangedSubviews: [
+            infoCard, announcementCard, categoryScrollView, countLabel,
+        ])
+        headerStack.axis = .vertical
+        headerStack.spacing = 14
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(headerStack)
+        NSLayoutConstraint.activate([
+            headerStack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 12),
+            headerStack.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
+            headerStack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -16),
+            headerStack.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -10),
+            categoryScrollView.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        refreshInfoCard()
+    }
+
+    private var lastHeaderWidth: CGFloat = 0
+
+    private func layoutHeaderIfNeeded()
+    {
+        let width = tableView.bounds.width
+        guard width > 0 else { return }
+        let fitting = headerContainer.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel)
+        if abs(headerContainer.frame.height - fitting.height) > 0.5 || lastHeaderWidth != width
+        {
+            lastHeaderWidth = width
+            headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: fitting.height)
+            tableView.tableHeaderView = headerContainer
+        }
+    }
+
+    private func refreshInfoCard()
+    {
+        infoSubtitleLabel.text = sourceSubtitle ?? "收录开源 iOS 应用，每日自动更新"
+        if let lastSyncDate, let text = XixSourceUI.minuteText(lastSyncDate)
+        {
+            infoSyncLabel.text = "最近同步：\(text)"
+        }
+        else
+        {
+            infoSyncLabel.text = "最近同步：—"
+        }
+        if let stored = XixAixSourceStore.load()
+        {
+            if let expiresAt = stored.expiresAt, let text = XixSourceUI.minuteText(expiresAt)
+            {
+                infoStatusLabel.text = "会员到期：\(text)"
+            }
+            else
+            {
+                infoStatusLabel.text = "已激活"
+            }
+        }
+        else
+        {
+            infoStatusLabel.text = "未激活"
+        }
+        infoCountLabel.text = items.isEmpty ? "—" : "\(items.count)"
+        xixSetRemoteIcon(infoIconView, url: sourceIconURL, placeholderSymbol: "tray.full.fill")
+    }
+
+    private func refreshCategoryButtons()
+    {
+        for (index, button) in categoryButtons.enumerated()
+        {
+            let selected = Category.allCases[index] == selectedCategory
+            button.configuration?.baseBackgroundColor = selected ? .black : ShellTheme.card
+            button.configuration?.baseForegroundColor = selected ? .white : ShellTheme.primaryText
+        }
+    }
+}
+
+extension XixAixPreviewViewController
+{
+    // MARK: 加载与过滤
+
+    @objc private func refreshTapped()
+    {
+        XixSourceUI.haptic()
+        loadPreview()
+    }
+
+    private func loadPreview()
+    {
+        guard !isLoading else { return }
+        isLoading = true
+        loadFailed = false
+        retryButton.isHidden = true
+        if !hasLoaded
+        {
+            loadingSpinner.startAnimating()
+            loadingLabel.isHidden = false
+        }
+
         Task { @MainActor in
+            defer
+            {
+                self.isLoading = false
+                self.loadingSpinner.stopAnimating()
+                self.refreshControl.endRefreshing()
+            }
             do
             {
-                let url = URL(string: "https://aix00026.github.io/Aix/preview.json")!
-                var request = URLRequest(url: url)
-                request.cachePolicy = .reloadIgnoringLocalCacheData
-                let (data, _) = try await URLSession.shared.data(for: request)
-                let response = try JSONDecoder().decode(XixAixPreviewResponse.self, from: data)
-                apps = response.apps
-                filtered = apps
-                title = "Aix 软件源（\(apps.count)）"
-                tableView.reloadData()
+                // 解码 + 拼音预计算放后台，1000 条不卡界面。
+                let loaded = try await Task.detached(priority: .userInitiated) { () -> (XixAixPreviewResponse, [XixAixAppItem]) in
+                    let response = try await XixAixPreviewLoader.load()
+                    return (response, response.apps.map { XixAixAppItem(app: $0) })
+                }.value
+                self.items = loaded.1
+                self.sourceSubtitle = loaded.0.subtitle
+                self.sourceIconURL = loaded.0.iconURL
+                self.lastSyncDate = Date()
+                self.hasLoaded = true
+                self.loadingLabel.isHidden = true
+                UserDefaults.standard.set(self.items.count, forKey: "xix.aixPreviewCount")
+                if let iconURL = self.sourceIconURL
+                {
+                    UserDefaults.standard.set(iconURL.absoluteString, forKey: "xix.aixPreviewIconURL")
+                }
+                self.refreshInfoCard()
+                self.layoutHeaderIfNeeded()
+                self.applyFilter()
             }
             catch
             {
-                let alert = UIAlertController(title: "Aix 源加载失败",
-                                              message: "请检查网络后重试。",
-                                              preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "知道了", style: .default))
-                present(alert, animated: true)
+                self.loadFailed = true
+                if !self.hasLoaded
+                {
+                    self.loadingLabel.isHidden = false
+                    self.loadingLabel.text = "Aix 源加载失败，请检查网络后重试。"
+                    self.retryButton.isHidden = false
+                }
+                else
+                {
+                    self.showMessage(title: "刷新失败", message: "请检查网络后重试。")
+                }
             }
         }
+    }
+
+    private func applyFilter()
+    {
+        let categoryItems: [XixAixAppItem]
+        switch selectedCategory
+        {
+        case .recent:
+            categoryItems = items.sorted {
+                ($0.versionDate ?? .distantPast) > ($1.versionDate ?? .distantPast)
+            }
+        case .all:
+            categoryItems = items
+        case .plugin:
+            categoryItems = items.filter { $0.bucket == .plugin }
+        case .tool:
+            categoryItems = items.filter { $0.bucket == .tool }
+        case .app:
+            categoryItems = items.filter { $0.bucket == .app }
+        case .media:
+            categoryItems = items.filter { $0.bucket == .media }
+        case .game:
+            categoryItems = items.filter { $0.bucket == .game }
+        case .github:
+            categoryItems = items.filter { $0.isGitHub }
+        }
+
+        let query = searchQuery.trimmingCharacters(in: .whitespaces)
+        filtered = query.isEmpty ? categoryItems : categoryItems.filter { $0.matches(query: query) }
+        countLabel.text = "应用 共 \(filtered.count) 个"
+        emptyLabel.isHidden = !(hasLoaded && filtered.isEmpty)
+        tableView.reloadData()
     }
 
     func updateSearchResults(for searchController: UISearchController)
     {
-        let query = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
-        filtered = query.isEmpty ? apps : apps.filter { app in
-            if app.name.localizedCaseInsensitiveContains(query)
-                || (app.subtitle ?? "").localizedCaseInsensitiveContains(query)
-                || (app.bundleIdentifier ?? "").localizedCaseInsensitiveContains(query) { return true }
-            let mutable = NSMutableString(string: app.name)
-            CFStringTransform(mutable, nil, kCFStringTransformToLatin, false)
-            CFStringTransform(mutable, nil, kCFStringTransformStripDiacritics, false)
-            let pinyin = (mutable as String).replacingOccurrences(of: " ", with: "")
-            let initials = pinyin.split(separator: " ").compactMap { $0.first }.map(String.init).joined()
-            return pinyin.localizedCaseInsensitiveContains(query)
-                || initials.localizedCaseInsensitiveContains(query)
-        }
-        tableView.reloadData()
+        searchQuery = searchController.searchBar.text ?? ""
+        applyFilter()
     }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
+    @objc private func categoryTapped(_ sender: UIButton)
+    {
+        let category = Category.allCases[sender.tag]
+        guard category != selectedCategory else { return }
+        XixSourceUI.haptic()
+        selectedCategory = category
+        refreshCategoryButtons()
+        applyFilter()
+        if !filtered.isEmpty
+        {
+            tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+        }
+    }
+
+    @objc private func announcementTapped()
+    {
+        XixSourceUI.haptic()
+        announcementExpanded.toggle()
+        announcementBodyLabel.numberOfLines = announcementExpanded ? 0 : 2
+        announcementChevron.image = UIImage(
+            systemName: announcementExpanded ? "chevron.up" : "chevron.down")
+        layoutHeaderIfNeeded()
+        tableView.beginUpdates()
+        tableView.endUpdates()
+    }
+
+    @objc private func openActivation()
+    {
+        XixSourceUI.haptic()
+        let sheet = XixAixActivationSheetViewController()
+        sheet.onActivated = { [weak self] in
+            self?.refreshInfoCard()
+            self?.tableView.reloadData()
+        }
+        XixSourceUI.presentHalfSheet(sheet, from: self)
+    }
+
+    @objc private func progressDidChange()
+    {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshInstalledIDs()
+            self.tableView.reloadData()
+        }
+    }
+
+    private func refreshInstalledIDs()
+    {
+        let request = InstalledApp.fetchRequest() as NSFetchRequest<InstalledApp>
+        request.propertiesToFetch = ["bundleIdentifier"]
+        let installed = (try? DatabaseManager.shared.viewContext.fetch(request)) ?? []
+        installedBundleIDs = Set(installed.map { $0.bundleIdentifier })
+    }
+
+    // MARK: 表格
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
     {
         filtered.count
     }
 
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { 92 }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell
     {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "Cell", for: indexPath)
-        let app = filtered[indexPath.row]
-        var content = cell.defaultContentConfiguration()
-        content.text = app.name
-        let version = app.versions?.first?.version ?? ""
-        content.secondaryText = [app.subtitle ?? "", version.isEmpty ? "" : "v\(version)"]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
-        content.image = UIImage(systemName: "app.fill")
-        content.imageProperties.tintColor = ShellTheme.accentColor
-        cell.contentConfiguration = content
-        cell.accessoryType = .disclosureIndicator
-        if let iconURL = app.iconURL
+        let cell = tableView.dequeueReusableCell(withIdentifier: "XixAixAppCell", for: indexPath) as! XixAixAppCell
+        let item = filtered[indexPath.row]
+        let bundleID = item.app.bundleIdentifier ?? ""
+        let progress = bundleID.isEmpty ? nil
+            : AppManager.shared.installationProgress(forBundleID: bundleID)
+        let state: XixAixAppCell.State
+        if let progress, !progress.isCancelled, progress.fractionCompleted < 1.0
         {
-            Task { @MainActor in
-                guard let (data, _) = try? await URLSession.shared.data(from: iconURL),
-                      let image = UIImage(data: data),
-                      tableView.indexPath(for: cell) == indexPath else { return }
-                var updated = cell.defaultContentConfiguration()
-                updated.text = content.text
-                updated.secondaryText = content.secondaryText
-                updated.image = image
-                updated.imageProperties.maximumSize = CGSize(width: 44, height: 44)
-                updated.imageProperties.cornerRadius = 10
-                cell.contentConfiguration = updated
-            }
+            state = .installing(progress.fractionCompleted)
+        }
+        else if installedBundleIDs.contains(bundleID)
+        {
+            state = .installed
+        }
+        else
+        {
+            state = .get
+        }
+        cell.configure(item: item, state: state)
+        cell.onGet = { [weak self] in
+            self?.getTapped(item)
         }
         return cell
     }
 
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
     {
         tableView.deselectRow(at: indexPath, animated: true)
-        let app = filtered[indexPath.row]
-        let activated = XixAixSourceStore.isActivated
-        let alert = UIAlertController(
-            title: app.name,
-            message: app.localizedDescription ?? app.subtitle ?? "",
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
-        alert.addAction(UIAlertAction(title: activated ? "去源页下载" : "下载（需卡密激活）",
-                                      style: .default) { [weak self] _ in
-            if activated
-            {
-                self?.navigationController?.popViewController(animated: true)
+        XixSourceUI.haptic()
+        let item = filtered[indexPath.row]
+        let detail = XixAixAppDetailViewController(item: item)
+        detail.onGet = { [weak self] in
+            self?.getTapped(item)
+        }
+        navigationController?.pushViewController(detail, animated: true)
+    }
+
+    // MARK: 获取 / 安装
+
+    private func getTapped(_ item: XixAixAppItem)
+    {
+        XixSourceUI.haptic(.medium)
+        guard XixAixSourceStore.isActivated else
+        {
+            // 未激活能看全部，点获取才弹卡密激活；激活完接着装这个。
+            let sheet = XixAixActivationSheetViewController()
+            sheet.onActivated = { [weak self] in
+                self?.refreshInfoCard()
+                self?.tableView.reloadData()
+                self?.startInstall(item)
             }
-            else
+            XixSourceUI.presentHalfSheet(sheet, from: self)
+            return
+        }
+        startInstall(item)
+    }
+
+    private func startInstall(_ item: XixAixAppItem)
+    {
+        guard let bundleID = item.app.bundleIdentifier, !bundleID.isEmpty else
+        {
+            showMessage(title: "无法获取", message: "这个应用缺少包名信息，暂时无法下载。")
+            return
+        }
+        if AppManager.shared.installationProgress(forBundleID: bundleID) != nil
+        {
+            showMessage(title: "正在下载", message: "「\(item.app.name)」已经在下载中，去源页右上角下载中心看进度。")
+            return
+        }
+
+        let recordID = XixDownloadRecordStore.start(
+            name: item.app.name, bundleIdentifier: bundleID, iconURL: item.app.iconURL)
+
+        Task { @MainActor in
+            var storeApp = self.findStoreApp(bundleIdentifier: bundleID)
+            if storeApp == nil
             {
-                self?.openActivation()
+                // 专属源还没同步到本地：先同步全部源再找一次。
+                await self.syncAllSources()
+                storeApp = self.findStoreApp(bundleIdentifier: bundleID)
             }
-        })
+            guard let storeApp else
+            {
+                XixDownloadRecordStore.finish(
+                    id: recordID, success: false,
+                    message: "源里还没同步到这个应用，稍后再试。")
+                self.showMessage(
+                    title: "还没同步到",
+                    message: "Aix 源里暂时没找到「\(item.app.name)」，点右上刷新同步后再试。")
+                return
+            }
+
+            ToastView(text: "正在下载 \(item.app.name)…",
+                      detailText: "进度在源页右上角下载中心里。").show(in: self)
+            AppManager.shared.install(.app(storeApp), presentingViewController: self) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    switch result
+                    {
+                    case .success:
+                        XixDownloadRecordStore.finish(id: recordID, success: true)
+                        XixSourceUI.successHaptic()
+                        self.showMessage(title: "安装完成", message: "「\(item.app.name)」已安装。")
+                    case .failure(let error):
+                        let message = (error as? LocalizedError)?.errorDescription
+                            ?? "下载安装失败，请稍后重试。"
+                        XixDownloadRecordStore.finish(id: recordID, success: false, message: message)
+                        XixSourceUI.errorHaptic()
+                        self.showMessage(title: "安装失败", message: message)
+                    }
+                    self.refreshInstalledIDs()
+                    self.tableView.reloadData()
+                }
+            }
+            self.tableView.reloadData()
+        }
+    }
+
+    private func findStoreApp(bundleIdentifier: String) -> StoreApp?
+    {
+        let request = StoreApp.fetchRequest() as NSFetchRequest<StoreApp>
+        request.predicate = NSPredicate(format: "%K == %@", #keyPath(StoreApp.bundleIdentifier), bundleIdentifier)
+        request.returnsObjectsAsFaults = false
+        let matches = (try? DatabaseManager.shared.viewContext.fetch(request)) ?? []
+        // 优先内置 Aix 专属源里的那条。
+        return matches.first { app in
+            guard let sourceURL = app.source?.sourceURL else { return false }
+            return XixProtectedSource.isProtectedSource(url: sourceURL)
+        } ?? matches.first
+    }
+
+    private func syncAllSources() async
+    {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            AppManager.shared.updateAllSources { _ in
+                continuation.resume()
+            }
+        }
+    }
+
+    private func showMessage(title: String, message: String)
+    {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
         present(alert, animated: true)
+    }
+}
+
+/// Aix 应用卡片：图标 / 名称 / 简介 / 版本·体积·日期 / 获取按钮。
+private final class XixAixAppCell: UITableViewCell
+{
+    enum State
+    {
+        case get
+        case installed
+        case installing(Double)
+    }
+
+    var onGet: (() -> Void)?
+
+    private let cardView = UIView()
+    private let iconView = UIImageView()
+    private let nameLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private let metaLabel = UILabel()
+    private let getButton = XixSourceUI.blackCapsuleButton(title: "获取")
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?)
+    {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        cardView.backgroundColor = ShellTheme.card
+        cardView.layer.cornerRadius = 16
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardView)
+
+        iconView.layer.cornerRadius = 14
+        iconView.clipsToBounds = true
+        iconView.backgroundColor = XixSourceUI.blue.withAlphaComponent(0.12)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(iconView)
+
+        nameLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        nameLabel.textColor = ShellTheme.primaryText
+        nameLabel.numberOfLines = 1
+        subtitleLabel.font = .systemFont(ofSize: 13)
+        subtitleLabel.textColor = ShellTheme.secondaryText
+        subtitleLabel.numberOfLines = 1
+        metaLabel.font = .systemFont(ofSize: 12)
+        metaLabel.textColor = ShellTheme.secondaryText
+        metaLabel.numberOfLines = 1
+
+        let textStack = UIStackView(arrangedSubviews: [nameLabel, subtitleLabel, metaLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(textStack)
+
+        getButton.translatesAutoresizingMaskIntoConstraints = false
+        getButton.addTarget(self, action: #selector(getButtonTapped), for: .touchUpInside)
+        cardView.addSubview(getButton)
+
+        NSLayoutConstraint.activate([
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5),
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            iconView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
+            iconView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 56),
+            iconView.heightAnchor.constraint(equalToConstant: 56),
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
+            textStack.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: getButton.leadingAnchor, constant: -10),
+            getButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            getButton.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            getButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 64),
+            getButton.heightAnchor.constraint(equalToConstant: 32),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func getButtonTapped()
+    {
+        onGet?()
+    }
+
+    func configure(item: XixAixAppItem, state: State)
+    {
+        nameLabel.text = item.app.name
+        subtitleLabel.text = item.app.subtitle ?? item.app.developerName ?? ""
+        metaLabel.text = item.metaText
+        xixSetRemoteIcon(iconView, url: item.app.iconURL, placeholderSymbol: "app.fill")
+
+        switch state
+        {
+        case .get:
+            getButton.isEnabled = true
+            getButton.alpha = 1
+            getButton.configuration?.title = "获取"
+            getButton.configuration?.baseBackgroundColor = .black
+            getButton.configuration?.baseForegroundColor = .white
+        case .installed:
+            getButton.isEnabled = false
+            getButton.alpha = 1
+            getButton.configuration?.title = "已安装"
+            getButton.configuration?.baseBackgroundColor = ShellTheme.separator
+            getButton.configuration?.baseForegroundColor = ShellTheme.secondaryText
+        case .installing(let fraction):
+            getButton.isEnabled = false
+            getButton.alpha = 1
+            getButton.configuration?.title = "\(Int((fraction * 100).rounded()))%"
+            getButton.configuration?.baseBackgroundColor = XixSourceUI.blue
+            getButton.configuration?.baseForegroundColor = .white
+        }
+    }
+}
+
+/// 点应用卡片进的简介页：图标 / 名称 / 元信息 / 完整简介 / 获取。
+private final class XixAixAppDetailViewController: UIViewController
+{
+    var onGet: (() -> Void)?
+
+    private let item: XixAixAppItem
+
+    init(item: XixAixAppItem)
+    {
+        self.item = item
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad()
+    {
+        super.viewDidLoad()
+        title = item.app.name
+        navigationItem.largeTitleDisplayMode = .never
+        view.backgroundColor = ShellTheme.background
+
+        let iconView = UIImageView()
+        iconView.layer.cornerRadius = 18
+        iconView.clipsToBounds = true
+        iconView.backgroundColor = XixSourceUI.blue.withAlphaComponent(0.12)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        xixSetRemoteIcon(iconView, url: item.app.iconURL, placeholderSymbol: "app.fill")
+
+        let nameLabel = UILabel()
+        nameLabel.text = item.app.name
+        nameLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        nameLabel.textColor = ShellTheme.primaryText
+        nameLabel.numberOfLines = 0
+
+        let subtitleLabel = UILabel()
+        subtitleLabel.text = item.app.subtitle ?? ""
+        subtitleLabel.font = .systemFont(ofSize: 15)
+        subtitleLabel.textColor = ShellTheme.secondaryText
+        subtitleLabel.numberOfLines = 0
+
+        let metaLabel = UILabel()
+        var metaParts = [item.metaText]
+        if let developer = item.app.developerName, !developer.isEmpty
+        {
+            metaParts.append("开发者 \(developer)")
+        }
+        if let minOS = item.app.latestVersion?.minOSVersion, !minOS.isEmpty
+        {
+            metaParts.append("需 iOS \(minOS) 以上")
+        }
+        metaLabel.text = metaParts.filter { !$0.isEmpty }.joined(separator: " · ")
+        metaLabel.font = .systemFont(ofSize: 13)
+        metaLabel.textColor = ShellTheme.secondaryText
+        metaLabel.numberOfLines = 0
+
+        let descriptionLabel = UILabel()
+        descriptionLabel.text = item.app.localizedDescription ?? item.app.subtitle ?? "暂无简介。"
+        descriptionLabel.font = .systemFont(ofSize: 15)
+        descriptionLabel.textColor = ShellTheme.primaryText
+        descriptionLabel.numberOfLines = 0
+
+        let getButton = XixSourceUI.blackCapsuleButton(title: "获取", fontSize: 17)
+        getButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        getButton.addTarget(self, action: #selector(getTapped), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [
+            iconView, nameLabel, subtitleLabel, metaLabel, descriptionLabel,
+        ])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .leading
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(stack)
+        view.addSubview(scrollView)
+        getButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(getButton)
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: getButton.topAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -20),
+            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -40),
+            iconView.widthAnchor.constraint(equalToConstant: 84),
+            iconView.heightAnchor.constraint(equalToConstant: 84),
+            getButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            getButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            getButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+        ])
+    }
+
+    @objc private func getTapped()
+    {
+        onGet?()
     }
 }
