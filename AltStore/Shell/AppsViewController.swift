@@ -135,7 +135,10 @@ final class AppsViewController: UIViewController
         super.viewDidLoad()
         view.backgroundColor = ShellTheme.background
 
-        navigationItem.title = "Xix"
+        // 顶部不放单独的 Xix 导航标题：Xix 字直接叠在圣诞头图上，
+        // 圣诞帽戴在字上、帽字一体（帽子由 XixChristmasHeaderView 自绘，
+        // 帽檐约在 x 21–63 / y 31–41，字顶与帽檐相接）。
+        navigationItem.title = nil
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
         navigationItem.rightBarButtonItem = UIBarButtonItem(customView: addButton)
@@ -154,6 +157,18 @@ final class AppsViewController: UIViewController
             self?.present(ball, animated: true)
         }
         view.addSubview(christmasHeader)
+
+        let xixTitleLabel = UILabel()
+        xixTitleLabel.text = "Xix"
+        xixTitleLabel.font = .systemFont(ofSize: 40, weight: .bold)
+        xixTitleLabel.textColor = ShellTheme.primaryText
+        xixTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        christmasHeader.addSubview(xixTitleLabel)
+        NSLayoutConstraint.activate([
+            xixTitleLabel.leadingAnchor.constraint(equalTo: christmasHeader.leadingAnchor, constant: 20),
+            xixTitleLabel.topAnchor.constraint(equalTo: christmasHeader.topAnchor, constant: 30),
+        ])
+
         view.addSubview(segmentedTabsView)
         view.addSubview(tableView)
 
@@ -222,6 +237,7 @@ final class AppsViewController: UIViewController
     private func selectTab(_ tab: Tab)
     {
         guard tab != selectedTab else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         selectedTab = tab
         segmentedTabsView.select(tab == .pending ? 0 : 1, animated: true)
         tableView.reloadData()
@@ -538,6 +554,7 @@ final class AppsViewController: UIViewController
     @objc private func renewAllButtonTapped()
     {
         guard !isRefreshingAll else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
         let installedApps = InstalledApp.fetchAppsForRefreshingAll(in: DatabaseManager.shared.viewContext)
         guard !installedApps.isEmpty else
@@ -598,38 +615,57 @@ final class AppsViewController: UIViewController
 
     // MARK: - Installed app actions
 
+    /// 点已安装应用：弹应用操作半屏（详情字段 + 立即续签，
+    /// 打开/重签/重装/删除保留在半屏底部，不丢旧功能）。
     private func presentActions(for installedApp: InstalledApp)
     {
-        let isSelfApp = installedApp.bundleIdentifier == StoreApp.altstoreAppID
-
-        let alert = UIAlertController(title: installedApp.name, message: nil, preferredStyle: .actionSheet)
-
-        if !isSelfApp
+        let icon = iconCache.object(forKey: installedApp.bundleIdentifier as NSString)
+            ?? PendingIPAStore.placeholderIcon(for: installedApp.name)
+        let detail = XixInstalledAppDetailViewController(
+            app: installedApp,
+            icon: icon,
+            onRenew: { [weak self] in self?.refresh(installedApp) },
+            onOpen: { [weak self] in self?.open(installedApp) },
+            onResign: { [weak self] in self?.resign(installedApp) },
+            onReinstall: { [weak self] in self?.reinstallFromCache(installedApp) },
+            onShare: { [weak self] in self?.shareIPA(for: installedApp) },
+            onDelete: { [weak self] in self?.deleteApp(installedApp) }
+        )
+        detail.modalPresentationStyle = .pageSheet
+        if let sheet = detail.sheetPresentationController
         {
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Open", comment: ""), style: .default) { [weak self] _ in
-                self?.open(installedApp)
-            })
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 28
         }
-
-        alert.addAction(UIAlertAction(title: NSLocalizedString("Renew", comment: ""), style: .default) { [weak self] _ in
-            self?.refresh(installedApp)
-        })
-
-        if !isSelfApp
+        present(detail, animated: true)
+        if iconCache.object(forKey: installedApp.bundleIdentifier as NSString) == nil
         {
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Re-sign", comment: ""), style: .default) { [weak self] _ in
-                self?.resign(installedApp)
-            })
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Reinstall", comment: ""), style: .default) { [weak self] _ in
-                self?.reinstallFromCache(installedApp)
-            })
-            alert.addAction(UIAlertAction(title: NSLocalizedString("Delete", comment: ""), style: .destructive) { [weak self] _ in
-                self?.deleteApp(installedApp)
-            })
+            Task { @MainActor [weak self, weak detail] in
+                let image = try? await installedApp.loadIcon()
+                if let image
+                {
+                    self?.iconCache.setObject(image, forKey: installedApp.bundleIdentifier as NSString)
+                    detail?.updateIcon(image)
+                }
+            }
         }
+    }
 
-        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
-        present(alert, animated: true)
+    /// 分享已安装应用的 IPA（续签缓存包）；没有缓存包时如实提示。
+    private func shareIPA(for installedApp: InstalledApp)
+    {
+        let url = installedApp.refreshedIPAURL
+        guard FileManager.default.fileExists(atPath: url.path) else
+        {
+            ToastView(text: "暂无可分享的 IPA", detailText: "先续签一次生成缓存包后再分享。", opensLog: false).show(in: self)
+            return
+        }
+        let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        activity.popoverPresentationController?.sourceView = view
+        activity.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+        activity.popoverPresentationController?.permittedArrowDirections = []
+        present(activity, animated: true)
     }
 
     private func open(_ installedApp: InstalledApp)
@@ -778,57 +814,31 @@ final class AppsViewController: UIViewController
     // Needs proper testing: end-to-end install of a queued .ipa on a real
     // device (pairing file + Apple ID sign-in), including the failure paths
     // (invalid .ipa, no pairing file, 3-app free-account limit).
+    /// 点待安装应用：弹签名页半屏。签名身份（Apple ID / 付费证书）在
+    /// 半屏内选，未选时底部按钮灰色禁用；确认后把选择写入
+    /// XixPaidSigning，再走现有签名安装流程（InstallAppDialog 确认 +
+    /// AppManager.install，PipelineRunner 据选择注入付费签名）。
     private func installPending(_ item: PendingIPA)
     {
-        // Xix 一期：有就绪的付费描述文件时，先选签名身份
-        // （Apple ID / 付费证书），选择写入 XixPaidSigning，
-        // PipelineRunner 据此注入付费签名；无就绪描述文件时走原流程。
-        let readyProfiles = XixPaidSigning.readyProfiles()
-        guard !readyProfiles.isEmpty else
-        {
-            installPendingConfirmed(item)
-            return
-        }
-
-        let alert = UIAlertController(
-            title: "选择签名方式",
-            message: "付费证书为用户自备，描述文件须覆盖该应用的 Bundle ID。",
-            preferredStyle: .actionSheet)
-        alert.addAction(UIAlertAction(title: "Apple ID 签名", style: .default) { [weak self] _ in
-            XixPaidSigning.selectAppleID()
-            self?.installPendingConfirmed(item)
-        })
-        for profile in readyProfiles
-        {
-            alert.addAction(UIAlertAction(title: "付费证书：\(profile.name)", style: .default) { [weak self] _ in
-                XixPaidSigning.selectPaidProfile(profile)
-                self?.installPendingConfirmed(item)
-            })
-        }
-        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
-        if let popover = alert.popoverPresentationController
-        {
-            popover.sourceView = view
-            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
-            popover.permittedArrowDirections = []
-        }
-        present(alert, animated: true)
-    }
-
-    private func installPendingConfirmed(_ item: PendingIPA)
-    {
-        // 签名前可改名字 / 图标 / Bundle ID（多开）
-        let customize = XixSignCustomizeViewController(item: item) { [weak self] customizedURL in
+        let sheet = XixSignCustomizeViewController(item: item) { [weak self] identity, customizedURL in
             guard let self else { return }
+            switch identity
+            {
+            case .appleID:
+                XixPaidSigning.selectAppleID()
+            case .paidProfile(let profile):
+                XixPaidSigning.selectPaidProfile(profile)
+            }
             self.installIPA(url: customizedURL ?? PendingIPAStore.shared.ipaURL(for: item), item: item)
         }
-        customize.modalPresentationStyle = .pageSheet
-        if let sheet = customize.sheetPresentationController
+        sheet.modalPresentationStyle = .pageSheet
+        if let presentation = sheet.sheetPresentationController
         {
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
+            presentation.detents = [.large()]
+            presentation.prefersGrabberVisible = true
+            presentation.preferredCornerRadius = 28
         }
-        present(customize, animated: true)
+        present(sheet, animated: true)
     }
 
     private func installIPA(url ipaURL: URL, item: PendingIPA)
@@ -853,6 +863,46 @@ final class AppsViewController: UIViewController
                 }
             }
         }
+    }
+
+    // MARK: - Formatting
+
+    static func formattedSize(_ bytes: Int64) -> String
+    {
+        guard bytes > 0 else { return "—" }
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    static func formattedImportDate(_ date: Date) -> String
+    {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_Hans_CN")
+        if Calendar.current.isDateInToday(date)
+        {
+            formatter.dateFormat = "'今天' HH:mm"
+        }
+        else if Calendar.current.isDateInYesterday(date)
+        {
+            formatter.dateFormat = "'昨天' HH:mm"
+        }
+        else
+        {
+            formatter.dateFormat = "M月d日 HH:mm"
+        }
+        return formatter.string(from: date)
+    }
+
+    /// “3 天” -> “剩余 3 天”；已过期/今天到期/— 原样。
+    static func remainingText(_ validityText: String) -> String
+    {
+        if validityText.hasSuffix("天"), validityText != "今天到期"
+        {
+            return "剩余 " + validityText
+        }
+        return validityText
     }
 
     // MARK: - Validity
@@ -920,18 +970,22 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
             guard !pendingApps.isEmpty else
             {
                 return emptyCell(
-                    text: NSLocalizedString("No pending apps — tap + to import an .ipa.", comment: ""),
+                    text: "暂无待安装应用，点右上角 + 导入 IPA。",
                     tableView: tableView, indexPath: indexPath)
             }
             let item = pendingApps[indexPath.row]
             let cell = tableView.dequeueReusableCell(withIdentifier: AppRowCell.reuseIdentifier, for: indexPath) as! AppRowCell
             cell.configureCardBackground(position: cardPosition(row: indexPath.row, count: pendingApps.count))
+            let isBusy = AppManager.shared.refreshProgress(forBundleID: item.bundleIdentifier) != nil
+                || AppManager.shared.installationProgress(forBundleID: item.bundleIdentifier) != nil
             cell.configure(
                 icon: PendingIPAStore.shared.icon(for: item),
                 name: item.name,
                 version: item.version,
                 bundleIdentifier: item.bundleIdentifier,
-                status: NSLocalizedString("Pending", comment: "")
+                status: Self.formattedSize(PendingIPAStore.shared.fileSize(for: item)),
+                statusDetail: Self.formattedImportDate(item.addedDate),
+                isBusy: isBusy
             )
             return cell
 
@@ -939,7 +993,7 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
             guard !installedApps.isEmpty else
             {
                 return emptyCell(
-                    text: NSLocalizedString("No installed apps yet.", comment: ""),
+                    text: "暂无已安装应用。",
                     tableView: tableView, indexPath: indexPath)
             }
             let app = installedApps[indexPath.row]
@@ -955,7 +1009,7 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
                 name: app.name,
                 version: app.version,
                 bundleIdentifier: app.resignedBundleIdentifier,
-                status: validity.text,
+                status: Self.remainingText(validity.text),
                 statusColor: validity.color,
                 isBusy: isBusy
             )
@@ -1014,39 +1068,64 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
                 name: app.name,
                 version: app.version,
                 bundleIdentifier: app.resignedBundleIdentifier,
-                status: validity.text,
+                status: Self.remainingText(validity.text),
                 statusColor: validity.color,
                 isBusy: isBusy
             )
         }
     }
 
+    // 长按菜单（系统 context menu，iOS 26+ 为液态玻璃材质）+ 震动。
+    func tableView(_ tableView: UITableView, willDisplayContextMenuWith configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?)
+    {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
     func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration?
     {
-        guard selectedTab == .pending, indexPath.row < pendingApps.count else { return nil }
-        let item = pendingApps[indexPath.row]
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            let select = UIAction(title: "选择应用", image: UIImage(systemName: "checkmark.circle")) { _ in
-                self?.installPending(item)
+        switch selectedTab
+        {
+        case .installed:
+            guard indexPath.row < installedApps.count else { return nil }
+            let app = installedApps[indexPath.row]
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                let detail = UIAction(title: "查看详情", image: UIImage(systemName: "info.circle")) { _ in
+                    self?.presentActions(for: app)
+                }
+                let share = UIAction(title: "分享 IPA", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    self?.shareIPA(for: app)
+                }
+                return UIMenu(children: [detail, share])
             }
-            let share = UIAction(title: "分享 IPA", image: UIImage(systemName: "square.and.arrow.up")) { _ in
-                guard let self else { return }
-                let url = PendingIPAStore.shared.ipaURL(for: item)
-                let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                activity.popoverPresentationController?.sourceView = self.view
-                self.present(activity, animated: true)
+
+        case .pending:
+            guard indexPath.row < pendingApps.count else { return nil }
+            let item = pendingApps[indexPath.row]
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                let select = UIAction(title: "选择应用", image: UIImage(systemName: "checkmark.circle")) { _ in
+                    self?.installPending(item)
+                }
+                let share = UIAction(title: "分享 IPA", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    guard let self else { return }
+                    let url = PendingIPAStore.shared.ipaURL(for: item)
+                    let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    activity.popoverPresentationController?.sourceView = self.view
+                    activity.popoverPresentationController?.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 0, height: 0)
+                    activity.popoverPresentationController?.permittedArrowDirections = []
+                    self.present(activity, animated: true)
+                }
+                let toSpace = UIAction(title: "导入到空间", image: UIImage(systemName: "shippingbox")) { _ in
+                    guard let self else { return }
+                    let alert = UIAlertController(title: "导入到空间", message: "空间容器做好后开放，先留着这个 IPA。", preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "知道了", style: .default))
+                    self.present(alert, animated: true)
+                }
+                let remove = UIAction(title: "移除 IPA", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                    PendingIPAStore.shared.remove(item)
+                    self?.tableView.reloadData()
+                }
+                return UIMenu(children: [select, share, toSpace, remove])
             }
-            let toSpace = UIAction(title: "导入到空间", image: UIImage(systemName: "shippingbox")) { _ in
-                guard let self else { return }
-                let alert = UIAlertController(title: "导入到空间", message: "空间容器做好后开放，先留着这个 IPA。", preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "知道了", style: .default))
-                self.present(alert, animated: true)
-            }
-            let remove = UIAction(title: "移除 IPA", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
-                PendingIPAStore.shared.remove(item)
-                self?.tableView.reloadData()
-            }
-            return UIMenu(children: [select, share, toSpace, remove])
         }
     }
 
@@ -1302,86 +1381,599 @@ private final class SegmentedTabsView: UIView
         return title
     }
 }
-#endif
+// MARK: - 已安装应用操作半屏
 
-
-// MARK: - 签名前改名 / 图标 / Bundle ID
-
-final class XixSignCustomizeViewController: UIViewController, PHPickerViewControllerDelegate
+/// 点已安装应用弹出的操作半屏：版本/体积/签名账户或方式/本机私钥/
+/// 描述文件/有效期/Bundle ID + 立即续签（真接现有续签逻辑）。
+/// 打开/分享/重签/重装/删除保留在下方，不丢旧 actionSheet 的功能。
+final class XixInstalledAppDetailViewController: UIViewController
 {
-    private let item: PendingIPA
-    private let completion: (URL?) -> Void
-    private let nameField = UITextField()
-    private let bundleField = UITextField()
-    private let iconView = UIImageView()
-    private var pickedIcon: UIImage?
-    private let statusLabel = UILabel()
+    private let app: InstalledApp
+    private let icon: UIImage?
+    private weak var iconViewRef: UIImageView?
 
-    init(item: PendingIPA, completion: @escaping (URL?) -> Void)
+    func updateIcon(_ image: UIImage?)
     {
-        self.item = item
-        self.completion = completion
+        if let image { iconViewRef?.image = image }
+    }
+    private let onRenew: () -> Void
+    private let onOpen: () -> Void
+    private let onResign: () -> Void
+    private let onReinstall: () -> Void
+    private let onShare: () -> Void
+    private let onDelete: () -> Void
+
+    init(app: InstalledApp, icon: UIImage?,
+         onRenew: @escaping () -> Void,
+         onOpen: @escaping () -> Void,
+         onResign: @escaping () -> Void,
+         onReinstall: @escaping () -> Void,
+         onShare: @escaping () -> Void,
+         onDelete: @escaping () -> Void)
+    {
+        self.app = app
+        self.icon = icon
+        self.onRenew = onRenew
+        self.onOpen = onOpen
+        self.onResign = onResign
+        self.onReinstall = onReinstall
+        self.onShare = onShare
+        self.onDelete = onDelete
         super.init(nibName: nil, bundle: nil)
     }
-    required init?(coder: NSCoder) { fatalError() }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad()
     {
         super.viewDidLoad()
         view.backgroundColor = ShellTheme.background
-        let title = UILabel()
-        title.text = "签名设置"
-        title.font = .systemFont(ofSize: 22, weight: .bold)
+
+        let isSelfApp = app.bundleIdentifier == StoreApp.altstoreAppID
+        let customProfile = app.customProvisioningProfile
+
+        // 头部：图标 + 名称 + 剩余天数
+        let iconView = UIImageView(image: icon)
+        iconViewRef = iconView
+        iconView.contentMode = .scaleAspectFill
+        iconView.layer.cornerRadius = 16
+        iconView.clipsToBounds = true
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 64).isActive = true
+
+        let nameLabel = UILabel()
+        nameLabel.text = app.name
+        nameLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        nameLabel.textColor = ShellTheme.primaryText
+        nameLabel.numberOfLines = 2
+
+        let validity = AppsViewController.validity(for: app.expirationDate)
+        let validityLabel = UILabel()
+        validityLabel.text = AppsViewController.remainingText(validity.text)
+        validityLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        validityLabel.textColor = validity.color ?? .systemBlue
+
+        let headerText = UIStackView(arrangedSubviews: [nameLabel, validityLabel])
+        headerText.axis = .vertical
+        headerText.spacing = 4
+        headerText.alignment = .leading
+
+        let header = UIStackView(arrangedSubviews: [iconView, headerText])
+        header.axis = .horizontal
+        header.spacing = 14
+        header.alignment = .center
+
+        // 详情字段
+        let sizeBytes = Self.fileSize(at: app.refreshedIPAURL)
+        let signingText: String
+        if let customProfile
+        {
+            signingText = "付费证书 · \(customProfile.name)"
+        }
+        else if let appleID = app.team?.account?.appleID, !appleID.isEmpty
+        {
+            signingText = "Apple ID · \(appleID)"
+        }
+        else if let teamName = app.team?.name, !teamName.isEmpty
+        {
+            signingText = "Apple ID · \(teamName)"
+        }
+        else
+        {
+            signingText = "Apple ID 签名"
+        }
+
+        let hasPrivateKey: Bool
+        if let customProfile
+        {
+            hasPrivateKey = ProfileManager.shared.getMatchingCertificate(for: customProfile) != nil
+        }
+        else
+        {
+            hasPrivateKey = FileManager.default.fileExists(atPath: app.signingCertificateURL.path)
+        }
+
+        let profileExpiration = customProfile?.expirationDate ?? app.expirationDate
+        let profileValid = profileExpiration > Date()
+
+        let expiryFormatter = DateFormatter()
+        expiryFormatter.locale = Locale(identifier: "zh_Hans_CN")
+        expiryFormatter.dateFormat = "yyyy年M月d日 HH:mm"
+
+        let rows: [(String, String)] = [
+            ("版本", app.buildVersion.isEmpty ? "v\(app.version)" : "v\(app.version)（\(app.buildVersion)）"),
+            ("体积", AppsViewController.formattedSize(sizeBytes)),
+            ("签名账户 / 方式", signingText),
+            ("本机私钥", hasPrivateKey ? "已保存" : "未找到"),
+            ("描述文件", profileValid ? "有效" : "已过期"),
+            ("有效期至", expiryFormatter.string(from: app.expirationDate)),
+            ("Bundle ID", app.resignedBundleIdentifier),
+        ]
+        let detailCard = Self.makeCard(rows: rows)
+
+        // 立即续签（蓝按钮，真接现有 refresh 逻辑）
+        let renewButton = UIButton(type: .system)
+        renewButton.setTitle("立即续签", for: .normal)
+        renewButton.setImage(UIImage(systemName: "arrow.clockwise"), for: .normal)
+        renewButton.tintColor = .white
+        renewButton.backgroundColor = .systemBlue
+        renewButton.setTitleColor(.white, for: .normal)
+        renewButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        renewButton.layer.cornerRadius = 14
+        renewButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        renewButton.addTarget(self, action: #selector(renewTapped), for: .touchUpInside)
+
+        var arranged: [UIView] = [header, detailCard, renewButton]
+
+        if !isSelfApp
+        {
+            let secondary = UIStackView(arrangedSubviews: [
+                Self.makeSecondaryButton(title: "打开应用", symbol: "arrow.up.forward.app", target: self, action: #selector(openTapped)),
+                Self.makeSecondaryButton(title: "分享 IPA", symbol: "square.and.arrow.up", target: self, action: #selector(shareTapped)),
+                Self.makeSecondaryButton(title: "重新签名", symbol: "signature", target: self, action: #selector(resignTapped)),
+                Self.makeSecondaryButton(title: "重新安装", symbol: "arrow.down.app", target: self, action: #selector(reinstallTapped)),
+            ])
+            secondary.axis = .horizontal
+            secondary.distribution = .fillEqually
+            secondary.spacing = 10
+            arranged.append(secondary)
+
+            let deleteButton = UIButton(type: .system)
+            deleteButton.setTitle("删除应用", for: .normal)
+            deleteButton.setTitleColor(.systemRed, for: .normal)
+            deleteButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+            deleteButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            deleteButton.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
+            arranged.append(deleteButton)
+        }
+
+        let stack = UIStackView(arrangedSubviews: arranged)
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.alignment = .fill
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(stack)
+        view.addSubview(scrollView)
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+        ])
+    }
+
+    private static func fileSize(at url: URL) -> Int64
+    {
+        (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { Int64($0) } ?? 0
+    }
+
+    private static func makeCard(rows: [(String, String)]) -> UIView
+    {
+        let card = UIView()
+        card.backgroundColor = ShellTheme.card
+        card.layer.cornerRadius = 16
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+
+        for (index, row) in rows.enumerated()
+        {
+            let titleLabel = UILabel()
+            titleLabel.text = row.0
+            titleLabel.font = .systemFont(ofSize: 15)
+            titleLabel.textColor = ShellTheme.secondaryText
+            titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let valueLabel = UILabel()
+            valueLabel.text = row.1
+            valueLabel.font = .systemFont(ofSize: 15, weight: .medium)
+            valueLabel.textColor = ShellTheme.primaryText
+            valueLabel.textAlignment = .right
+            valueLabel.numberOfLines = 0
+
+            let rowStack = UIStackView(arrangedSubviews: [titleLabel, valueLabel])
+            rowStack.axis = .horizontal
+            rowStack.spacing = 16
+            rowStack.alignment = .center
+            rowStack.isLayoutMarginsRelativeArrangement = true
+            rowStack.layoutMargins = UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
+            stack.addArrangedSubview(rowStack)
+
+            if index < rows.count - 1
+            {
+                let separator = UIView()
+                separator.backgroundColor = ShellTheme.separator
+                separator.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+                stack.addArrangedSubview(separator)
+            }
+        }
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+        ])
+        return card
+    }
+
+    private static func makeSecondaryButton(title: String, symbol: String, target: Any, action: Selector) -> UIButton
+    {
+        var configuration = UIButton.Configuration.filled()
+        configuration.image = UIImage(systemName: symbol)
+        configuration.imagePlacement = .top
+        configuration.imagePadding = 5
+        configuration.baseBackgroundColor = ShellTheme.card
+        configuration.baseForegroundColor = .systemBlue
+        configuration.cornerStyle = .medium
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 4, bottom: 10, trailing: 4)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+            return outgoing
+        }
+        let button = UIButton(configuration: configuration)
+        button.setTitle(title, for: .normal)
+        button.addTarget(target, action: action, for: .touchUpInside)
+        return button
+    }
+
+    private func dismissThen(_ action: @escaping () -> Void)
+    {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        dismiss(animated: true, completion: action)
+    }
+
+    @objc private func renewTapped() { dismissThen(onRenew) }
+    @objc private func openTapped() { dismissThen(onOpen) }
+    @objc private func shareTapped() { dismissThen(onShare) }
+    @objc private func resignTapped() { dismissThen(onResign) }
+    @objc private func reinstallTapped() { dismissThen(onReinstall) }
+    @objc private func deleteTapped() { dismissThen(onDelete) }
+}
+
+// MARK: - 签名页半屏
+
+/// 签名身份：Apple ID 或某个已导入的付费描述文件。
+enum XixSigningIdentity
+{
+    case appleID
+    case paidProfile(ALTProvisioningProfile)
+}
+
+/// 点待安装应用弹出的签名页半屏：状态 / 改名 / 换图标（照片·文件·原图）/
+/// 选签名身份 / 改 Bundle ID / 提高内存限制 / 添加扩展插件 /
+/// 底部按钮未选身份灰色禁用、选了变蓝「签名并安装」/ 移除 IPA。
+/// 确认后走现有签名安装流程（父页面 installIPA）。
+final class XixSignCustomizeViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate
+{
+    private let item: PendingIPA
+    private let completion: (XixSigningIdentity, URL?) -> Void
+
+    private let profiles: [ALTProvisioningProfile] = XixPaidSigning.allProfiles()
+    /// 0 = Apple ID，1... = profiles；nil = 未选（底部按钮禁用）。
+    private var selectedIdentityIndex: Int?
+    private var identityButtons: [UIButton] = []
+
+    private let nameField = UITextField()
+    private let bundleField = UITextField()
+    private let iconView = UIImageView()
+    private var pickedIcon: UIImage?
+    private let statusLabel = UILabel()
+    private let pluginStack = UIStackView()
+    private var pluginURLs: [URL] = []
+    private let memorySegmented = UISegmentedControl(items: ["自动开启", "关闭"])
+    private let signButton = UIButton(type: .system)
+
+    private enum PickerPurpose { case iconFile, plugin }
+    private var pickerPurpose: PickerPurpose = .plugin
+
+    init(item: PendingIPA, completion: @escaping (XixSigningIdentity, URL?) -> Void)
+    {
+        self.item = item
+        self.completion = completion
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad()
+    {
+        super.viewDidLoad()
+        view.backgroundColor = ShellTheme.background
+        view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard)))
+
+        let titleLabel = UILabel()
+        titleLabel.text = "签名安装"
+        titleLabel.font = .systemFont(ofSize: 24, weight: .bold)
+        titleLabel.textColor = ShellTheme.primaryText
+
+        // 状态
+        statusLabel.font = .systemFont(ofSize: 14)
+        statusLabel.textColor = ShellTheme.secondaryText
+        statusLabel.numberOfLines = 0
+        statusLabel.text = "状态：待签名 · v\(item.version) · \(AppsViewController.formattedSize(PendingIPAStore.shared.fileSize(for: item)))"
+
+        // App 名称（可改名）
+        nameField.text = item.name
+        nameField.placeholder = "App 名称"
+        Self.styleField(nameField)
+
+        // App 图标：照片 / 文件 / 原图
         iconView.image = PendingIPAStore.shared.icon(for: item)
         iconView.contentMode = .scaleAspectFill
         iconView.layer.cornerRadius = 16
         iconView.clipsToBounds = true
-        iconView.isUserInteractionEnabled = true
-        iconView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pickIcon)))
-        let iconHint = UILabel()
-        iconHint.text = "点图标从相册换图"
-        iconHint.font = .systemFont(ofSize: 13)
-        iconHint.textColor = ShellTheme.secondaryText
-        nameField.text = item.name
-        nameField.placeholder = "应用名字"
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 64).isActive = true
+
+        let iconButtons = UIStackView(arrangedSubviews: [
+            Self.makeSmallButton(title: "照片", symbol: "photo", target: self, action: #selector(pickIconFromPhotos)),
+            Self.makeSmallButton(title: "文件", symbol: "folder", target: self, action: #selector(pickIconFromFiles)),
+            Self.makeSmallButton(title: "原图", symbol: "arrow.uturn.backward", target: self, action: #selector(restoreOriginalIcon)),
+        ])
+        iconButtons.axis = .horizontal
+        iconButtons.spacing = 10
+        iconButtons.distribution = .fillEqually
+
+        let iconRow = UIStackView(arrangedSubviews: [iconView, iconButtons])
+        iconRow.axis = .horizontal
+        iconRow.spacing = 14
+        iconRow.alignment = .center
+
+        // Bundle ID（可改，多开）
         bundleField.text = item.bundleIdentifier
-        bundleField.placeholder = "Bundle ID（多开改这里）"
+        bundleField.placeholder = "Bundle ID"
         bundleField.autocapitalizationType = .none
         bundleField.autocorrectionType = .no
-        for field in [nameField, bundleField]
-        {
-            field.borderStyle = .roundedRect
-            field.backgroundColor = ShellTheme.card
-            field.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        }
-        statusLabel.font = .systemFont(ofSize: 13)
-        statusLabel.textColor = ShellTheme.secondaryText
-        statusLabel.numberOfLines = 0
-        statusLabel.text = "状态：待签名\n签名身份在开始后选择账号或证书。改 Bundle ID 可以多开，付费证书须覆盖新 ID。\n提高内存限制：自动开启\n扩展 / 插件：添加 .dylib / .deb / .zip / .framework / .bundle（下一版接入注入）"
-        let signButton = UIButton(type: .system)
-        signButton.setTitle("签名并安装", for: .normal)
-        signButton.backgroundColor = .black
-        signButton.setTitleColor(.white, for: .normal)
-        signButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
-        signButton.layer.cornerRadius = 14
-        signButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
-        signButton.addTarget(self, action: #selector(signTapped), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [title, iconView, iconHint, nameField, bundleField, statusLabel, signButton])
+        bundleField.keyboardType = .asciiCapable
+        Self.styleField(bundleField)
+
+        let bundleHint = Self.makeHint("改 Bundle ID 可以多开；付费证书的描述文件须覆盖新 ID。")
+
+        // 提高内存限制：自动开启 / 关闭（默认自动开启）
+        let memoryKey = "xix.memoryLimitAuto.\(item.id)"
+        let memoryAuto = UserDefaults.standard.object(forKey: memoryKey) == nil
+            || UserDefaults.standard.bool(forKey: memoryKey)
+        memorySegmented.selectedSegmentIndex = memoryAuto ? 0 : 1
+        memorySegmented.selectedSegmentTintColor = .systemBlue
+        memorySegmented.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
+        memorySegmented.addTarget(self, action: #selector(memorySegmentedChanged), for: .valueChanged)
+        let memoryHint = Self.makeHint("实际内存权限以签名描述文件为准。")
+
+        // 扩展 / 插件
+        pluginStack.axis = .vertical
+        pluginStack.spacing = 8
+        let addPluginButton = Self.makeSmallButton(title: "添加插件", symbol: "plus.circle", target: self, action: #selector(addPluginTapped))
+        let pluginHint = Self.makeHint("支持 .dylib / .deb / .zip / .framework / .bundle，签名时嵌入应用包。")
+        refreshPluginList()
+
+        // 移除 IPA
+        let removeButton = UIButton(type: .system)
+        removeButton.setTitle("移除 IPA", for: .normal)
+        removeButton.setTitleColor(.systemRed, for: .normal)
+        removeButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        removeButton.addTarget(self, action: #selector(removeTapped), for: .touchUpInside)
+
+        let stack = UIStackView(arrangedSubviews: [
+            titleLabel,
+            statusLabel,
+            Self.makeSectionTitle("App 名称"),
+            nameField,
+            Self.makeSectionTitle("App 图标"),
+            iconRow,
+            Self.makeSectionTitle("签名身份"),
+            makeIdentityList(),
+            Self.makeSectionTitle("Bundle ID"),
+            bundleField,
+            bundleHint,
+            Self.makeSectionTitle("提高内存限制"),
+            memorySegmented,
+            memoryHint,
+            Self.makeSectionTitle("扩展 / 插件"),
+            pluginStack,
+            addPluginButton,
+            pluginHint,
+            removeButton,
+        ])
         stack.axis = .vertical
-        stack.spacing = 14
+        stack.spacing = 12
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
-        iconView.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        iconView.heightAnchor.constraint(equalToConstant: 72).isActive = true
+        stack.setCustomSpacing(20, after: statusLabel)
+        stack.setCustomSpacing(20, after: iconRow)
+        stack.setCustomSpacing(20, after: bundleHint)
+        stack.setCustomSpacing(20, after: memoryHint)
+        stack.setCustomSpacing(20, after: pluginHint)
+
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.keyboardDismissMode = .interactive
+        scrollView.addSubview(stack)
+        view.addSubview(scrollView)
+
+        // 底部签名按钮：未选身份灰色禁用，选了变蓝
+        signButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        signButton.layer.cornerRadius = 14
+        signButton.translatesAutoresizingMaskIntoConstraints = false
+        signButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        signButton.addTarget(self, action: #selector(signTapped), for: .touchUpInside)
+        view.addSubview(signButton)
+        updateSignButton()
+
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
-            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: signButton.topAnchor, constant: -12),
+
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -16),
+
+            signButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            signButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            signButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
     }
 
-    @objc private func pickIcon()
+    // MARK: - 签名身份列表
+
+    private func makeIdentityList() -> UIView
+    {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 10
+
+        let appleIDText = Self.activeAppleID()
+        let appleButton = makeIdentityButton(
+            index: 0,
+            title: "Apple ID 签名",
+            subtitle: appleIDText.map { "\($0) · 7 天续签" } ?? "使用已登录的 Apple ID · 7 天续签",
+            enabled: true)
+        stack.addArrangedSubview(appleButton)
+
+        if profiles.isEmpty
+        {
+            stack.addArrangedSubview(Self.makeHint("暂无付费证书：在「我的 → 付费证书」导入自备 p12 + 描述文件后可在这里选。"))
+        }
+        for (offset, profile) in profiles.enumerated()
+        {
+            let ready = ProfileManager.shared.isProfileReadyToSign(profile)
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "zh_Hans_CN")
+            formatter.dateFormat = "yyyy年M月d日"
+            var subtitle = "\(profile.teamName) · \(profile.bundleIdentifier) · 到期 \(formatter.string(from: profile.expirationDate))"
+            if !ready
+            {
+                subtitle = profile.expirationDate <= Date() ? "描述文件已过期" : "缺少配对的 p12 私钥证书"
+            }
+            let button = makeIdentityButton(
+                index: offset + 1,
+                title: "付费证书：\(profile.name)",
+                subtitle: subtitle,
+                enabled: ready)
+            stack.addArrangedSubview(button)
+        }
+        return stack
+    }
+
+    private func makeIdentityButton(index: Int, title: String, subtitle: String, enabled: Bool) -> UIButton
+    {
+        var configuration = UIButton.Configuration.filled()
+        configuration.baseBackgroundColor = ShellTheme.card
+        configuration.baseForegroundColor = enabled ? ShellTheme.primaryText : ShellTheme.secondaryText
+        configuration.cornerStyle = .medium
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+        configuration.titleAlignment = .leading
+        configuration.imagePlacement = .trailing
+        configuration.imagePadding = 12
+
+        let button = UIButton(configuration: configuration)
+        button.tag = index
+        button.isEnabled = enabled
+        button.contentHorizontalAlignment = .leading
+        let titleAttributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 16, weight: .semibold),
+            .foregroundColor: enabled ? ShellTheme.primaryText : ShellTheme.secondaryText,
+        ]
+        let subtitleAttributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 13),
+            .foregroundColor: ShellTheme.secondaryText,
+        ]
+        let attributed = NSMutableAttributedString(string: title + "\n", attributes: titleAttributes)
+        attributed.append(NSAttributedString(string: subtitle, attributes: subtitleAttributes))
+        button.setAttributedTitle(attributed, for: .normal)
+        button.titleLabel?.numberOfLines = 0
+        button.setImage(UIImage(systemName: "circle"), for: .normal)
+        button.addTarget(self, action: #selector(identityTapped(_:)), for: .touchUpInside)
+        identityButtons.append(button)
+        return button
+    }
+
+    @objc private func identityTapped(_ sender: UIButton)
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        selectedIdentityIndex = sender.tag
+        for button in identityButtons
+        {
+            let selected = button.tag == sender.tag
+            button.setImage(UIImage(systemName: selected ? "checkmark.circle.fill" : "circle"), for: .normal)
+            button.configuration?.baseForegroundColor = selected ? .systemBlue : ShellTheme.secondaryText
+            button.configuration?.baseBackgroundColor = selected
+                ? UIColor.systemBlue.withAlphaComponent(0.14)
+                : ShellTheme.card
+        }
+        updateSignButton()
+    }
+
+    private func updateSignButton()
+    {
+        if selectedIdentityIndex == nil
+        {
+            signButton.setTitle("请选择签名账号或证书", for: .normal)
+            signButton.backgroundColor = UIColor.systemGray.withAlphaComponent(0.35)
+            signButton.setTitleColor(ShellTheme.secondaryText, for: .normal)
+            signButton.isEnabled = false
+        }
+        else
+        {
+            signButton.setTitle("签名并安装", for: .normal)
+            signButton.backgroundColor = .systemBlue
+            signButton.setTitleColor(.white, for: .normal)
+            signButton.isEnabled = true
+        }
+    }
+
+    private static func activeAppleID() -> String?
+    {
+        let request = Account.fetchRequest()
+        request.predicate = NSPredicate(format: "%K == YES", "isActiveAccount")
+        let accounts = try? DatabaseManager.shared.viewContext.fetch(request)
+        return accounts?.first?.appleID
+    }
+
+    // MARK: - 图标
+
+    @objc private func pickIconFromPhotos()
     {
         var config = PHPickerConfiguration()
         config.filter = .images
@@ -1389,6 +1981,20 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
         present(picker, animated: true)
+    }
+
+    @objc private func pickIconFromFiles()
+    {
+        pickerPurpose = .iconFile
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image], asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    @objc private func restoreOriginalIcon()
+    {
+        pickedIcon = nil
+        iconView.image = PendingIPAStore.shared.icon(for: item)
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult])
@@ -1407,36 +2013,202 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         }
     }
 
-    @objc private func signTapped()
+    // MARK: - 插件
+
+    @objc private func addPluginTapped()
     {
-        let newName = (nameField.text ?? "").trimmingCharacters(in: .whitespaces)
-        let newBundle = (bundleField.text ?? "").trimmingCharacters(in: .whitespaces)
-        let changed = newName != item.name || newBundle != item.bundleIdentifier || pickedIcon != nil
-        guard changed else
+        pickerPurpose = .plugin
+        let types = ["dylib", "deb", "zip", "framework", "bundle"]
+            .compactMap { UTType(filenameExtension: $0) }
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: types.isEmpty ? [.data] : types, asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = true
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL])
+    {
+        switch pickerPurpose
         {
-            dismiss(animated: true) { self.completion(nil) }
+        case .iconFile:
+            guard let url = urls.first,
+                  let data = try? Data(contentsOf: url),
+                  let image = UIImage(data: data) else { return }
+            pickedIcon = image
+            iconView.image = image
+
+        case .plugin:
+            // 先拷贝到临时目录，避免选择器临时文件被系统回收。
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("xix-plugins-\(item.id)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            for url in urls
+            {
+                let destination = directory.appendingPathComponent(url.lastPathComponent)
+                try? FileManager.default.removeItem(at: destination)
+                if (try? FileManager.default.copyItem(at: url, to: destination)) != nil
+                {
+                    pluginURLs.removeAll { $0.lastPathComponent == destination.lastPathComponent }
+                    pluginURLs.append(destination)
+                }
+            }
+            refreshPluginList()
+        }
+    }
+
+    private func refreshPluginList()
+    {
+        for view in pluginStack.arrangedSubviews
+        {
+            pluginStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        if pluginURLs.isEmpty
+        {
+            pluginStack.addArrangedSubview(Self.makeHint("尚未添加插件。"))
             return
         }
-        statusLabel.text = "正在改包…"
+        for (index, url) in pluginURLs.enumerated()
+        {
+            let label = UILabel()
+            label.text = url.lastPathComponent
+            label.font = .systemFont(ofSize: 14)
+            label.textColor = ShellTheme.primaryText
+            label.lineBreakMode = .byTruncatingMiddle
+
+            let deleteButton = UIButton(type: .system)
+            deleteButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+            deleteButton.tintColor = ShellTheme.secondaryText
+            deleteButton.tag = index
+            deleteButton.addTarget(self, action: #selector(removePluginTapped(_:)), for: .touchUpInside)
+            deleteButton.setContentHuggingPriority(.required, for: .horizontal)
+
+            let row = UIStackView(arrangedSubviews: [label, deleteButton])
+            row.axis = .horizontal
+            row.spacing = 10
+            row.alignment = .center
+            pluginStack.addArrangedSubview(row)
+        }
+    }
+
+    @objc private func removePluginTapped(_ sender: UIButton)
+    {
+        guard pluginURLs.indices.contains(sender.tag) else { return }
+        pluginURLs.remove(at: sender.tag)
+        refreshPluginList()
+    }
+
+    // MARK: - 其它控件
+
+    @objc private func memorySegmentedChanged()
+    {
+        UserDefaults.standard.set(memorySegmented.selectedSegmentIndex == 0,
+                                  forKey: "xix.memoryLimitAuto.\(item.id)")
+    }
+
+    @objc private func dismissKeyboard()
+    {
+        view.endEditing(true)
+    }
+
+    @objc private func removeTapped()
+    {
+        let alert = UIAlertController(
+            title: "移除 IPA？",
+            message: "将从待安装列表删除「\(item.name)」的 IPA 文件。",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "移除", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            PendingIPAStore.shared.remove(self.item)
+            self.dismiss(animated: true)
+        })
+        present(alert, animated: true)
+    }
+
+    // MARK: - 签名
+
+    @objc private func signTapped()
+    {
+        guard let selectedIdentityIndex else { return }
+
+        let newName = (nameField.text ?? "").trimmingCharacters(in: .whitespaces)
+        let newBundle = (bundleField.text ?? "").trimmingCharacters(in: .whitespaces)
+        guard !newName.isEmpty else
+        {
+            showAlert("App 名称不能为空。")
+            return
+        }
+        guard newBundle.contains("."), !newBundle.contains(" ") else
+        {
+            showAlert("Bundle ID 格式不正确，应类似 com.example.app。")
+            return
+        }
+
+        let identity: XixSigningIdentity
+        if selectedIdentityIndex == 0
+        {
+            identity = .appleID
+        }
+        else
+        {
+            let profile = profiles[selectedIdentityIndex - 1]
+            guard XixPaidSigning.profile(profile, matches: newBundle) else
+            {
+                showAlert("所选描述文件不覆盖 Bundle ID「\(newBundle)」，请换描述文件或改回它覆盖的 ID。")
+                return
+            }
+            identity = .paidProfile(profile)
+        }
+
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let changed = newName != item.name
+            || newBundle != item.bundleIdentifier
+            || pickedIcon != nil
+            || !pluginURLs.isEmpty
+        guard changed else
+        {
+            dismiss(animated: true) { self.completion(identity, nil) }
+            return
+        }
+
+        signButton.isEnabled = false
+        signButton.setTitle("正在改包…", for: .normal)
         let sourceURL = PendingIPAStore.shared.ipaURL(for: item)
         let icon = pickedIcon
+        let plugins = pluginURLs
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = try? Self.rewriteIPA(at: sourceURL, name: newName, bundleID: newBundle, icon: icon)
+            let result = try? Self.rewriteIPA(
+                at: sourceURL, name: newName, bundleID: newBundle, icon: icon, plugins: plugins)
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let result
                 {
-                    self.dismiss(animated: true) { self.completion(result) }
+                    self.dismiss(animated: true) { self.completion(identity, result) }
                 }
                 else
                 {
-                    self.statusLabel.text = "改包失败，请检查 Bundle ID 格式后重试。"
+                    self.updateSignButton()
+                    self.showAlert("改包失败：请检查 Bundle ID 格式与插件文件（.deb 需先解包，添加里面的 .dylib）。")
                 }
             }
         }
     }
 
-    private static func rewriteIPA(at ipaURL: URL, name: String, bundleID: String, icon: UIImage?) throws -> URL
+    private func showAlert(_ message: String)
+    {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "知道了", style: .default))
+        present(alert, animated: true)
+    }
+
+    /// 改名 / 改 Bundle ID / 换图标 / 嵌入插件后重新打包 IPA。
+    /// 插件只嵌入包内（.framework 进 Frameworks/，.dylib/.bundle 进包根目录，
+    /// .zip 解包后取其中的插件）；底座没有 dylib 加载命令注入，
+    /// 嵌入不等于自动加载，见汇报说明。
+    private static func rewriteIPA(at ipaURL: URL, name: String, bundleID: String,
+                                   icon: UIImage?, plugins: [URL]) throws -> URL
     {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("xix-custom-\(UUID().uuidString)", isDirectory: true)
@@ -1457,7 +2229,6 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         }
         if let icon, let png = icon.pngData()
         {
-            // 覆盖包内已有图标文件，并写入标准名
             var names: [String] = ["AppIcon60x60@2x.png", "AppIcon60x60@3x.png", "Icon.png"]
             if let icons = plist["CFBundleIcons"] as? [String: Any],
                let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
@@ -1472,6 +2243,117 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         }
         let newData = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
         try newData.write(to: plistURL)
+
+        for plugin in plugins
+        {
+            try embedPlugin(at: plugin, into: appURL)
+        }
         return try fm.zipAppBundle(at: appURL)
     }
+
+    private static func embedPlugin(at pluginURL: URL, into appURL: URL) throws
+    {
+        let fm = FileManager.default
+        switch pluginURL.pathExtension.lowercased()
+        {
+        case "dylib", "bundle":
+            let destination = appURL.appendingPathComponent(pluginURL.lastPathComponent)
+            try? fm.removeItem(at: destination)
+            try fm.copyItem(at: pluginURL, to: destination)
+
+        case "framework":
+            let frameworksURL = appURL.appendingPathComponent("Frameworks", isDirectory: true)
+            try fm.createDirectory(at: frameworksURL, withIntermediateDirectories: true)
+            let destination = frameworksURL.appendingPathComponent(pluginURL.lastPathComponent)
+            try? fm.removeItem(at: destination)
+            try fm.copyItem(at: pluginURL, to: destination)
+
+        case "zip":
+            let extractURL = fm.temporaryDirectory
+                .appendingPathComponent("xix-plugin-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: extractURL, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: extractURL) }
+            try fm.unzipArchive(at: pluginURL, to: extractURL)
+            guard let enumerator = fm.enumerator(at: extractURL, includingPropertiesForKeys: nil) else { return }
+            var embedded = false
+            for case let fileURL as URL in enumerator
+            {
+                let ext = fileURL.pathExtension.lowercased()
+                guard ["dylib", "framework", "bundle"].contains(ext) else { continue }
+                // 跳过 framework/bundle 内部的嵌套文件，只嵌最外层。
+                let relative = fileURL.path.replacingOccurrences(of: extractURL.path + "/", with: "")
+                let components = relative.split(separator: "/").dropLast()
+                if components.contains(where: { $0.hasSuffix(".framework") || $0.hasSuffix(".bundle") })
+                {
+                    continue
+                }
+                try embedPlugin(at: fileURL, into: appURL)
+                embedded = true
+                if ext != "dylib"
+                {
+                    enumerator.skipDescendants()
+                }
+            }
+            if !embedded
+            {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+
+        default:
+            // .deb 是 ar 包，底座无解析器：如实失败，不假装嵌入成功。
+            throw CocoaError(.fileReadUnsupportedScheme)
+        }
+    }
+
+    // MARK: - 小控件工厂
+
+    private static func styleField(_ field: UITextField)
+    {
+        field.borderStyle = .roundedRect
+        field.backgroundColor = ShellTheme.card
+        field.textColor = ShellTheme.primaryText
+        field.font = .systemFont(ofSize: 16)
+        field.heightAnchor.constraint(equalToConstant: 48).isActive = true
+    }
+
+    private static func makeSectionTitle(_ text: String) -> UILabel
+    {
+        let label = UILabel()
+        label.text = text
+        label.font = .systemFont(ofSize: 15, weight: .bold)
+        label.textColor = ShellTheme.primaryText
+        return label
+    }
+
+    private static func makeHint(_ text: String) -> UILabel
+    {
+        let label = UILabel()
+        label.text = text
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = ShellTheme.secondaryText
+        label.numberOfLines = 0
+        return label
+    }
+
+    private static func makeSmallButton(title: String, symbol: String, target: Any, action: Selector) -> UIButton
+    {
+        var configuration = UIButton.Configuration.filled()
+        configuration.image = UIImage(systemName: symbol)
+        configuration.imagePadding = 5
+        configuration.baseBackgroundColor = ShellTheme.card
+        configuration.baseForegroundColor = .systemBlue
+        configuration.cornerStyle = .medium
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+            return outgoing
+        }
+        let button = UIButton(configuration: configuration)
+        button.setTitle(title, for: .normal)
+        button.addTarget(target, action: action, for: .touchUpInside)
+        return button
+    }
 }
+
+#endif
