@@ -206,21 +206,28 @@ class CertificatesViewModel: ObservableObject {
     
     func startBulkImport(urls: [URL]) {
         // Xix: 支持 zip 证书包，自动解出 p12 + 描述文件 + 密码文件。
+        // 先把选中的文件复制到本机临时目录再处理：文件选择器给的是
+        // security-scoped 地址，弹密码框等异步步骤之后再读原地址
+        // 经常读不到（点打开没反应/导入失败的常见原因）。
         var expanded: [URL] = []
         for url in urls {
             if url.pathExtension.lowercased() == "zip" {
                 expanded.append(contentsOf: Self.expandCertificateZip(url))
+            } else if let copied = Self.copyToTemporary(url) {
+                expanded.append(copied)
             } else {
                 expanded.append(url)
             }
         }
         // 密码文件（密码.txt / password.txt 等）先读，p12 免手输。
+        // 常见写法有「密码：123456」「password: 123456」或整文件只有
+        // 密码一行，都要能认出来，不能把整段文字当密码。
         for url in expanded where ["txt", ""].contains(url.pathExtension.lowercased()) {
             let name = url.lastPathComponent.lowercased()
             if name.contains("密码") || name.contains("password") || name.contains("pass") {
-                if let text = try? String(contentsOf: url, encoding: .utf8) {
-                    let pwd = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !pwd.isEmpty { self.lastUsedPassword = pwd }
+                if let text = try? String(contentsOf: url, encoding: .utf8),
+                   let pwd = Self.parsePasswordText(text) {
+                    self.lastUsedPassword = pwd
                 }
             }
         }
@@ -253,7 +260,7 @@ class CertificatesViewModel: ObservableObject {
         defer { pending.url.stopAccessingSecurityScopedResource() }
         
         guard let certData = try? Data(contentsOf: pending.url) else {
-            failedImportsList.append("\(pending.filename): Read error.")
+            failedImportsList.append("\(pending.filename)：文件读不了")
             importFailedCount += 1
             currentImportIndex += 1
             processNextImport()
@@ -273,9 +280,11 @@ class CertificatesViewModel: ObservableObject {
             return
         }
 
-        if let rawCert = ALTX509Certificate(data: certData) {
+        let isP12 = certData.isPKCS12
+            || ["p12", "pfx", "pkcs12"].contains(pending.url.pathExtension.lowercased())
+        if !isP12, let rawCert = ALTX509Certificate(data: certData) {
             if isDuplicate(cert: rawCert, importedSerials: importedSerialsThisBatch) {
-                failedImportsList.append("\(pending.filename): Duplicate certificate (already imported).")
+                failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                 importFailedCount += 1
             } else {
                 CertificateManager.shared.saveX509Certificate(rawCert)
@@ -286,12 +295,12 @@ class CertificatesViewModel: ObservableObject {
             return
         }
         
-        if certData.isPKCS12 {
+        if isP12 {
             if !lastUsedPassword.isEmpty {
                 do {
                     let altCert = try ALTCertificate(p12Data: certData, password: lastUsedPassword)
                     if isDuplicate(cert: altCert, importedSerials: importedSerialsThisBatch) {
-                        failedImportsList.append("\(pending.filename): Duplicate certificate (already imported).")
+                        failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                         importFailedCount += 1
                     } else {
                         saveLocalCertificate(altCert)
@@ -302,7 +311,7 @@ class CertificatesViewModel: ObservableObject {
                     return
                 } catch ALTCertificateError.decryptionFailed {
                 } catch {
-                    failedImportsList.append("\(pending.filename): \(error.localizedDescription)")
+                    failedImportsList.append("\(pending.filename)：导入失败，密码可能不对或文件已损坏")
                     importFailedCount += 1
                     currentImportIndex += 1
                     processNextImport()
@@ -313,7 +322,7 @@ class CertificatesViewModel: ObservableObject {
             do {
                 let altCert = try ALTCertificate(p12Data: certData)
                 if isDuplicate(cert: altCert, importedSerials: importedSerialsThisBatch) {
-                    failedImportsList.append("\(pending.filename): Duplicate certificate (already imported).")
+                    failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                     importFailedCount += 1
                 } else {
                     saveLocalCertificate(altCert)
@@ -330,7 +339,7 @@ class CertificatesViewModel: ObservableObject {
                 }
                 return
             } catch {
-                failedImportsList.append("\(pending.filename): \(error.localizedDescription)")
+                failedImportsList.append("\(pending.filename)：导入失败，密码可能不对或文件已损坏")
                 importFailedCount += 1
                 currentImportIndex += 1
                 processNextImport()
@@ -338,7 +347,7 @@ class CertificatesViewModel: ObservableObject {
             }
         }
         
-        failedImportsList.append("\(pending.filename): Unsupported certificate or key format.")
+        failedImportsList.append("\(pending.filename)：不支持这个文件，请选 p12、描述文件或证书 zip 包")
         importFailedCount += 1
         currentImportIndex += 1
         processNextImport()
@@ -352,7 +361,7 @@ class CertificatesViewModel: ObservableObject {
         defer { pending.url.stopAccessingSecurityScopedResource() }
 
         guard let certData = try? Data(contentsOf: pending.url) else {
-            failedImportsList.append("\(pending.filename): Failed to read file data.")
+            failedImportsList.append("\(pending.filename)：文件读不了")
             importFailedCount += 1
             showPasswordPromptForImport = false
             currentImportIndex += 1
@@ -363,7 +372,7 @@ class CertificatesViewModel: ObservableObject {
         do {
             let altCert = try ALTCertificate(p12Data: certData, password: importPasswordInput)
             if isDuplicate(cert: altCert, importedSerials: importedSerialsThisBatch) {
-                failedImportsList.append("\(pending.filename): Duplicate certificate (already imported).")
+                failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                 importFailedCount += 1
             } else {
                 saveLocalCertificate(altCert)
@@ -377,7 +386,7 @@ class CertificatesViewModel: ObservableObject {
             self.errorMessage = pending.filename + " 密码不正确"
         } catch {
             self.showPasswordPromptForImport = false
-            failedImportsList.append("\(pending.filename): \(error.localizedDescription)")
+            failedImportsList.append("\(pending.filename)：导入失败，密码可能不对或文件已损坏")
             importFailedCount += 1
             currentImportIndex += 1
             processNextImport()
@@ -388,7 +397,7 @@ class CertificatesViewModel: ObservableObject {
         self.showPasswordPromptForImport = false
         guard currentImportIndex < pendingImports.count else { return }
         let pending = pendingImports[currentImportIndex]
-        failedImportsList.append("\(pending.filename): Password required but skipped.")
+        failedImportsList.append("\(pending.filename)：没输密码，已跳过")
         importFailedCount += 1
         currentImportIndex += 1
         processNextImport()
@@ -398,6 +407,45 @@ class CertificatesViewModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             self.showImportSummary = true
         }
+    }
+
+    /// 把 security-scoped 的选中文件复制到临时目录，返回副本地址。
+    static func copyToTemporary(_ url: URL) -> URL? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xix-import-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+            let copy = dest.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.copyItem(at: url, to: copy)
+            return copy
+        } catch {
+            return nil
+        }
+    }
+
+    /// 从密码 txt 里认出密码：支持「密码：xxx」「password: xxx」、
+    /// 多行说明里带密码的行、整文件只有密码一行。
+    static func parsePasswordText(_ text: String) -> String? {
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for line in lines {
+            let lower = line.lowercased()
+            if lower.contains("密码") || lower.contains("password") || lower.contains("pass") {
+                if let separator = line.firstIndex(where: { $0 == "：" || $0 == ":" || $0 == "=" }) {
+                    let value = line[line.index(after: separator)...]
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !value.isEmpty { return value }
+                }
+            }
+        }
+        // 没有标签时，取第一行不含空格的短文本当密码。
+        if let first = lines.first, !first.contains(" "), first.count <= 64 {
+            return first
+        }
+        return nil
     }
 
     /// 解压证书 zip 到临时目录，递归收集证书/描述文件/密码文件。
