@@ -84,7 +84,7 @@ public final class PairingFileManagementViewModel: ObservableObject {
                     targetImportMode = nil
                     refresh()
                 } catch {
-                    activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
+                    activeAlert = .importError("配对文件导入失败，请确认选的是正确的配对文件再试。")
                 }
                 return
             }
@@ -100,7 +100,7 @@ public final class PairingFileManagementViewModel: ObservableObject {
                 targetImportMode = nil
                 refresh()
             } catch {
-                activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
+                activeAlert = .importError("配对文件导入失败，请确认选的是正确的配对文件再试。")
             }
         case .failure(let error):
             activeAlert = .importError(error.localizedDescription)
@@ -114,7 +114,7 @@ public final class PairingFileManagementViewModel: ObservableObject {
             targetImportMode = nil
             refresh()
         } catch {
-            activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
+            activeAlert = .importError("配对文件导入失败，请确认选的是正确的配对文件再试。")
         }
     }
 
@@ -124,7 +124,7 @@ public final class PairingFileManagementViewModel: ObservableObject {
             targetImportMode = nil
             refresh()
         } catch {
-            activeAlert = .importError("Failed to import pairing file: \(error.localizedDescription)")
+            activeAlert = .importError("配对文件导入失败，请确认选的是正确的配对文件再试。")
         }
     }
 
