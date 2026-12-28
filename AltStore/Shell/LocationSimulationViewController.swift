@@ -474,7 +474,7 @@ final class LocationSimulationViewController: UIViewController
         alert.addAction(UIAlertAction(title: "用当前坐标", style: .default) { [weak self] _ in
             guard let self, let location = self.enteredLocation else
             {
-                ToastView(text: "先在上面填好坐标或在地图上选点", detailText: nil).show(in: self)
+                if let self { ToastView(text: "先在上面填好坐标或在地图上选点", detailText: nil).show(in: self) }
                 return
             }
             if isStart { self.routeStart = location } else { self.routeEnd = location }
@@ -534,7 +534,7 @@ final class LocationSimulationViewController: UIViewController
         alert.addAction(UIAlertAction(title: "确定", style: .default) { [weak self] _ in
             guard let self, let value = Double(alert.textFields?.first?.text ?? ""), value > 0, value <= 200 else
             {
-                ToastView(text: "速度不对", detailText: "填 1 到 200 之间的数字").show(in: self)
+                if let self { ToastView(text: "速度不对", detailText: "填 1 到 200 之间的数字").show(in: self) }
                 return
             }
             self.routeSpeedKmh = value

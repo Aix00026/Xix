@@ -874,7 +874,7 @@ struct XixAixPreviewResponse: Decodable
                 }
                 else if let number = try? container.decodeIfPresent(Double.self, forKey: .version)
                 {
-                    version = number.map { String($0) }
+                    version = String(number)
                 }
                 else
                 {
@@ -887,7 +887,7 @@ struct XixAixPreviewResponse: Decodable
                 }
                 else if let doubleSize = try? container.decodeIfPresent(Double.self, forKey: .size)
                 {
-                    size = doubleSize.map { Int64($0) }
+                    size = Int64(doubleSize)
                 }
                 else
                 {
