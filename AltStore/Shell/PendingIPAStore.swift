@@ -46,7 +46,7 @@ enum PendingIPAError: LocalizedError
         case .invalidIPA:
             return NSLocalizedString("This file is not a valid .ipa package.", comment: "")
         case .copyFailed:
-            return NSLocalizedString("Could not copy the .ipa file into openSSS.", comment: "")
+            return NSLocalizedString("Could not copy the .ipa file into Xix.", comment: "")
         }
     }
 }
@@ -58,7 +58,7 @@ final class PendingIPAStore
 {
     static let shared = PendingIPAStore()
 
-    static let didChangeNotification = Notification.Name("openSSS.PendingIPAStore.didChange")
+    static let didChangeNotification = Notification.Name("Xix.PendingIPAStore.didChange")
 
     private(set) var items: [PendingIPA] = []
 
