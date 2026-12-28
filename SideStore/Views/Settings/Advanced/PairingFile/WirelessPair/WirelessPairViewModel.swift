@@ -537,10 +537,9 @@ final class WirelessPairViewModel: ObservableObject {
                     debugLog("[WirelessPairViewModel] startPairing() SUCCESS with device: name='\(device.name)', model='\(device.model)'")
                     self.pairedDevice = device
                     self.registerPairedFile(device)
-                    self.statusText = NSLocalizedString("Success!", comment: "")
-                    self.subStatusText = String(format: NSLocalizedString("Successfully paired with %@ (%@)!\nPairing file saved to documents.", comment: ""), device.name, device.model)
-                    self.shareSheetURL = URL(fileURLWithPath: device.pairingFilePath)
-                    self.isShareSheetPresented = true
+                    // Xix: 配对成功直接保存到本机，不弹文件分享。
+                    self.statusText = "配对成功"
+                    self.subStatusText = "已和 \(device.name) 配对，配对文件已保存到本机，可以直接用了。"
                 case .failure(let error):
                     debugLog("[WirelessPairViewModel] startPairing() FAILURE: error='\(error.localizedDescription)'")
                     self.errorMessage = error.localizedDescription
@@ -613,10 +612,9 @@ final class WirelessPairViewModel: ObservableObject {
                     debugLog("[WirelessPairViewModel] triggerPairing() SUCCESS with device: name='\(device.name)', model='\(device.model)'")
                     self.pairedDevice = device
                     self.registerPairedFile(device)
-                    self.statusText = NSLocalizedString("Success!", comment: "")
-                    self.subStatusText = String(format: NSLocalizedString("Successfully paired with %@ (%@)!\nPairing file saved to documents.", comment: ""), device.name, device.model)
-                    self.shareSheetURL = URL(fileURLWithPath: device.pairingFilePath)
-                    self.isShareSheetPresented = true
+                    // Xix: 配对成功直接保存到本机，不弹文件分享。
+                    self.statusText = "配对成功"
+                    self.subStatusText = "已和 \(device.name) 配对，配对文件已保存到本机，可以直接用了。"
                 case .failure(let error):
                     debugLog("[WirelessPairViewModel] triggerPairing() FAILURE: error='\(error.localizedDescription)'")
                     self.errorMessage = error.localizedDescription
