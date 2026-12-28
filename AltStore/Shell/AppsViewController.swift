@@ -1021,6 +1021,35 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
         }
     }
 
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration?
+    {
+        guard selectedTab == .pending, indexPath.row < pendingApps.count else { return nil }
+        let item = pendingApps[indexPath.row]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let select = UIAction(title: "选择应用", image: UIImage(systemName: "checkmark.circle")) { _ in
+                self?.installPending(item)
+            }
+            let share = UIAction(title: "分享 IPA", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                guard let self else { return }
+                let url = PendingIPAStore.shared.ipaURL(for: item)
+                let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                activity.popoverPresentationController?.sourceView = self.view
+                self.present(activity, animated: true)
+            }
+            let toSpace = UIAction(title: "导入到空间", image: UIImage(systemName: "shippingbox")) { _ in
+                guard let self else { return }
+                let alert = UIAlertController(title: "导入到空间", message: "空间容器做好后开放，先留着这个 IPA。", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "知道了", style: .default))
+                self.present(alert, animated: true)
+            }
+            let remove = UIAction(title: "移除 IPA", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                PendingIPAStore.shared.remove(item)
+                self?.tableView.reloadData()
+            }
+            return UIMenu(children: [select, share, toSpace, remove])
+        }
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
     {
         tableView.deselectRow(at: indexPath, animated: true)
@@ -1328,7 +1357,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         statusLabel.font = .systemFont(ofSize: 13)
         statusLabel.textColor = ShellTheme.secondaryText
         statusLabel.numberOfLines = 0
-        statusLabel.text = "不改就直接点开始签名。改 Bundle ID 可以多开，付费证书须覆盖新 ID。"
+        statusLabel.text = "状态：待签名\n签名身份在开始后选择账号或证书。改 Bundle ID 可以多开，付费证书须覆盖新 ID。\n提高内存限制：自动开启\n扩展 / 插件：添加 .dylib / .deb / .zip / .framework / .bundle（下一版接入注入）"
         let signButton = UIButton(type: .system)
         signButton.setTitle("开始签名", for: .normal)
         signButton.backgroundColor = .black
