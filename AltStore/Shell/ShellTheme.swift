@@ -70,8 +70,8 @@ enum ShellAppearance: String, CaseIterable, Sendable
 /// adapted equivalents so "Follow System" is honest in light mode.
 enum ShellTheme
 {
-    static let accentDidChangeNotification = Notification.Name("openSSS.ShellTheme.accentDidChange")
-    static let appearanceDidChangeNotification = Notification.Name("openSSS.ShellTheme.appearanceDidChange")
+    static let accentDidChangeNotification = Notification.Name("Xix.ShellTheme.accentDidChange")
+    static let appearanceDidChangeNotification = Notification.Name("Xix.ShellTheme.appearanceDidChange")
 
     private static let accentDefaultsKey = "shell.accent.v2"
     private static let appearanceDefaultsKey = "shell.appearance"
@@ -222,7 +222,7 @@ enum ShellTheme
     /// Orange accent used only for the expiry-reminder rows.
     static let reminderOrange = UIColor(hex: 0xF59E0B)
 
-    /// Pink-red used only for the "Support openSSS" heart.
+    /// Pink-red used only for the "Support Xix" heart.
     static let supportRed = UIColor(hex: 0xF43F5E)
 
     /// Red used for expired / expiring-soon validity labels.
@@ -230,7 +230,7 @@ enum ShellTheme
 
     // MARK: - Fonts
 
-    /// Navigation large title (the "openSSS" / "Me" headings).
+    /// Navigation large title (the "Xix" / "Me" headings).
     static let largeTitleFont = UIFont.systemFont(ofSize: 34, weight: .bold)
 
     /// In-content section headings ("Installed Apps", "Pending Apps").
