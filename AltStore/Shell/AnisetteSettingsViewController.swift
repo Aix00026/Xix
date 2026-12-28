@@ -139,7 +139,7 @@ final class AnisetteSettingsViewController: UIViewController
                 guard let self = self else { return }
                 let toastView = ToastView(
                     text: "已重置登录验证",
-                    detailText: NSLocalizedString("You will need to log back into Apple ID in openSSS.", comment: ""))
+                    detailText: NSLocalizedString("You will need to log back into Apple ID in Xix.", comment: ""))
                 toastView.show(in: self)
             })
         let hostingController = ShellHostingController(rootView: serversView)
