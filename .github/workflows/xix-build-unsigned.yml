@@ -23,7 +23,8 @@ jobs:
           xcode-version: latest-stable
 
       - name: 安装构建工具
-        run: brew install ldid
+        run: |
+          curl -L -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_macos_x86_64 && chmod +x /tmp/ldid && sudo mv /tmp/ldid /usr/local/bin/ldid && ldid -h || true
 
       - name: 安装 Rust（minimuxer 依赖）
         uses: dtolnay/rust-toolchain@stable
