@@ -155,7 +155,7 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
             do {
                 return try await self.signInOnce(appleID: appleID, password: password)
             } catch {
-                throw OperationError.forbidden(failureReason: "Apple ID 登录验证失败（-45063）。已自动重置并重试仍失败，请等几分钟再试，或到「我的 → Anisette 设置」切换本机/远程模式。")
+                throw OperationError.forbidden(failureReason: "Apple ID 登录验证没通过。已自动换线路重试仍失败，请等几分钟再试，或换个网络再登录。")
             }
         }
     }
