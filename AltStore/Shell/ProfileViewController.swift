@@ -43,7 +43,7 @@ final class ProfileViewController: UIViewController
         }
     }
 
-    private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate, paidCertificate, profiles }
+    private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate }
     private enum ReminderRow: Int, CaseIterable { case toggle, nextReminder }
     private enum ManageRow: Int, CaseIterable { case autoUpdate, appearance, storage, location }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
@@ -331,21 +331,14 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     title: "Apple ID",
                     value: activeAccount?.appleID)
             case .certificate:
+                // 签名证书页内分 Apple ID / 付费证书，含描述文件入口；
+                // 我的页不再单列付费证书和描述文件两行。
                 cell.configure(
                     iconSystemName: "person.badge.key", iconTint: accent,
-                    title: NSLocalizedString("Signing Certificate", comment: ""))
-            case .paidCertificate:
-                cell.configure(
-                    iconSystemName: "key.fill", iconTint: accent,
-                    title: "付费证书",
+                    title: "签名证书",
                     value: XixPaidSigning.isPaidModeSelected
-                        ? (XixPaidSigning.selectedReadyProfile()?.name ?? "未就绪")
+                        ? (XixPaidSigning.selectedReadyProfile()?.name ?? "付费证书未就绪")
                         : "Apple ID")
-            case .profiles:
-                cell.configure(
-                    iconSystemName: "doc.badge.gearshape", iconTint: accent,
-                    title: "描述文件",
-                    value: "\(XixPaidSigning.readyProfiles().count)/\(XixPaidSigning.allProfiles().count) 可签名")
             case .none:
                 break
             }
@@ -436,6 +429,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
     {
         tableView.deselectRow(at: indexPath, animated: true)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         switch Section(rawValue: indexPath.section)
         {
@@ -449,15 +443,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             case .appleIDs:
                 navigationController?.pushViewController(AppleIDsViewController(), animated: true)
             case .certificate:
-                pushSwiftUIView(
-                    CertificatesView(presentingViewController: self),
-                    title: NSLocalizedString("Signing Certificate", comment: ""))
-            case .paidCertificate:
                 navigationController?.pushViewController(XixPaidSigningViewController(), animated: true)
-            case .profiles:
-                pushSwiftUIView(
-                    ProfileManagementView(presentingViewController: self),
-                    title: "描述文件")
             case .none:
                 break
             }
@@ -486,8 +472,12 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             case .guide:
                 navigationController?.pushViewController(GuideViewController(), animated: true)
             case .community:
-                let alert = UIAlertController(title: "加入社群", message: "QQ 群：1046179553\n订单有问题或者代理请联系我们", preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "知道了", style: .default))
+                let alert = UIAlertController(title: "加入社群", message: "QQ 群：1046179553", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "复制群号", style: .default) { _ in
+                    UIPasteboard.general.string = "1046179553"
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                })
+                alert.addAction(UIAlertAction(title: "知道了", style: .cancel))
                 present(alert, animated: true)
             case .support:
                 navigationController?.pushViewController(DonationViewController(), animated: true)

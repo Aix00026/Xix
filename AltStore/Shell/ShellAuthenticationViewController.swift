@@ -31,6 +31,13 @@ final class ShellAuthenticationViewController: UIViewController
     private let appleIDTextField = UITextField()
     private let passwordTextField = UITextField()
     private let signInButton = UIButton(type: .system)
+    private let statusLabel = UILabel()
+
+    /// Xix: 登录失败自动换线路重试的轮次与 30 秒超时提示。
+    private var attemptCount = 0
+    private let maxAttempts = 4
+    private var timeoutWorkItem: DispatchWorkItem?
+    private var isAuthenticating = false
 
     override func viewDidLoad()
     {
@@ -74,6 +81,7 @@ final class ShellAuthenticationViewController: UIViewController
     {
         super.viewDidDisappear(animated)
 
+        self.timeoutWorkItem?.cancel()
         self.signInButton.isIndicatingActivity = false
         self.toastView?.dismiss()
     }
@@ -171,6 +179,13 @@ private extension ShellAuthenticationViewController
             signInButton.heightAnchor.constraint(equalToConstant: 52),
         ])
         contentStackView.addArrangedSubview(signInButton)
+
+        statusLabel.font = .systemFont(ofSize: 14)
+        statusLabel.textColor = ShellTheme.secondaryText
+        statusLabel.numberOfLines = 0
+        statusLabel.textAlignment = .center
+        statusLabel.isHidden = true
+        contentStackView.addArrangedSubview(statusLabel)
 
         let whyLabel = UILabel()
         whyLabel.text = NSLocalizedString("Why do we need this?", comment: "")
@@ -279,50 +294,105 @@ private extension ShellAuthenticationViewController
 {
     @objc func authenticate()
     {
+        attemptCount = 0
+        beginAttempt()
+    }
+
+    private func setStatus(_ text: String?)
+    {
+        statusLabel.text = text
+        statusLabel.isHidden = text == nil
+    }
+
+    private func beginAttempt()
+    {
         guard let (emailAddress, password) = self.validate() else { return }
+        guard !isAuthenticating else { return }
+        isAuthenticating = true
+        attemptCount += 1
 
         self.appleIDTextField.resignFirstResponder()
         self.passwordTextField.resignFirstResponder()
-
         self.signInButton.isIndicatingActivity = true
+        if attemptCount > 1
+        {
+            setStatus("刚才那条线路没通过，正在换一条重试（第 \(attemptCount)/\(maxAttempts) 次）…")
+        }
+        else
+        {
+            setStatus("正在登录…")
+        }
 
+        // 转圈超过约 30 秒给中文提示，不让用户干等猜。
+        timeoutWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.isAuthenticating else { return }
+            self.setStatus("登录有点慢，已经超过 30 秒了。可以再等一会儿；一直不动就点左上角取消，换个网络或开关代理后再重试。")
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        }
+        timeoutWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: workItem)
+
+        Task { @MainActor [weak self] in
+            // 远程模式且服务器列表为空时先同步，避免一登录就失败。
+            await XixLoginRoute.preflight()
+            guard let self, self.isAuthenticating else { return }
+            self.callAuthenticationHandler(emailAddress: emailAddress, password: password)
+        }
+    }
+
+    private func callAuthenticationHandler(emailAddress: String, password: String)
+    {
         self.authenticationHandler?(emailAddress, password) { (result) in
             switch result
             {
-            case .failure(DeveloperPortalError.userCancelled):
-                debugLog("ShellAuthenticationViewController: Two-factor authentication cancelled by user.")
+            case .failure(DeveloperPortalError.userCancelled),
+                 .failure(DeveloperPortalError.accountRepairRequired):
                 DispatchQueue.main.async {
-                    self.signInButton.isIndicatingActivity = false
+                    self.finishAttempt()
+                    self.setStatus(nil)
                 }
 
-            case .failure(DeveloperPortalError.accountRepairRequired):
-                debugLog("ShellAuthenticationViewController: Account repair cancelled by user.")
+            case .failure(let error):
+                debugLog("ShellAuthenticationViewController: Authentication failed (attempt \(self.attemptCount)): \(error)")
                 DispatchQueue.main.async {
-                    self.signInButton.isIndicatingActivity = false
-                }
-
-            case .failure(let error as NSError):
-                debugLog("ShellAuthenticationViewController: Authentication failed with error: \(error)")
-                DispatchQueue.main.async {
-                    let error = error.withLocalizedTitle(NSLocalizedString("Failed to Sign In", comment: ""))
-                    let toastView = ToastView(error: error)
-                    toastView.show(in: self)
-                    toastView.backgroundColor = .white
-                    toastView.textLabel.textColor = .altPrimary
-                    toastView.detailTextLabel.textColor = .altPrimary
-                    self.toastView = toastView
-
-                    self.signInButton.isIndicatingActivity = false
+                    self.finishAttempt()
+                    if XixLoginRoute.isRetryable(error), self.attemptCount < self.maxAttempts
+                    {
+                        // 换线路（轮换服务器/本机验证）+ 清失效数据后
+                        // 自动重试，不用用户反复点登录。
+                        let round = self.attemptCount
+                        self.setStatus("登录没通过，正在换一条线路自动重试…")
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            let routeName = await XixLoginRoute.prepareNextRoute(round: round)
+                            self.setStatus("已切到\(routeName)，正在重试…")
+                            try? await Task.sleep(nanoseconds: UInt64(round) * 1_500_000_000)
+                            self.beginAttempt()
+                        }
+                    }
+                    else
+                    {
+                        self.setStatus(nil)
+                        UINotificationFeedbackGenerator().notificationOccurred(.error)
+                        let toastView = ToastView(
+                            text: "登录失败",
+                            detailText: XixLoginRoute.humanMessage(error, attempts: self.attemptCount))
+                        toastView.show(in: self)
+                        self.toastView = toastView
+                    }
                 }
 
             case .success((let account, let session)):
                 DispatchQueue.main.async {
+                    self.finishAttempt()
+                    self.setStatus(nil)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
                     UIView.performWithoutAnimation {
                         let title = NSLocalizedString("Authenticated", comment: "")
                         let image = UIImage(systemName: "checkmark.circle.fill")
                         self.signInButton.setTitle(title, for: .normal)
                         self.signInButton.setImage(image, for: .normal)
-                        self.signInButton.isIndicatingActivity = false
                         self.signInButton.layoutIfNeeded()
                     }
                 }
@@ -333,6 +403,13 @@ private extension ShellAuthenticationViewController
                 self.scrollView.setContentOffset(CGPoint(x: 0, y: -self.view.safeAreaInsets.top), animated: true)
             }
         }
+    }
+
+    private func finishAttempt()
+    {
+        isAuthenticating = false
+        timeoutWorkItem?.cancel()
+        signInButton.isIndicatingActivity = false
     }
 
     @objc func cancel()
