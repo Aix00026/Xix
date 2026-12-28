@@ -94,7 +94,7 @@ final class LaunchViewController: UIViewController {
     @MainActor
     func displayError(_ msg: String) {
         debugLog("[openSSS] \(msg)")
-        let alert = UIAlertController(title: NSLocalizedString("Error launching openSSS", comment: ""), message: msg, preferredStyle: .alert)
+        let alert = UIAlertController(title: NSLocalizedString("Error launching Xix", comment: ""), message: msg, preferredStyle: .alert)
         self.present(alert, animated: true)
     }
     
@@ -152,7 +152,7 @@ final class LaunchViewController: UIViewController {
         }
 
         let nsError = error as NSError
-        let title = nsError.userInfo[NSLocalizedFailureErrorKey] as? String ?? NSLocalizedString("Unable to Launch SideStore", comment: "")
+        let title = nsError.userInfo[NSLocalizedFailureErrorKey] as? String ?? NSLocalizedString("Unable to Launch Xix", comment: "")
         let desc = ([nsError.debugDescription] + nsError.underlyingErrors.map { ($0 as NSError).debugDescription }).joined(separator: "\n\n")
         return (title: title, message: desc, extraActions: [])
     }
@@ -219,7 +219,7 @@ final class LaunchViewController: UIViewController {
         debugLog("[LaunchViewController] Presenting alternate-database warning for '\(alternateURL.path)'.")
         await self.presentAlert(
             title: NSLocalizedString("Older Database Found", comment: ""),
-            message: NSLocalizedString("openSSS found an older database in another location, so this install opened a fresh, empty database instead. Your installed apps and sign-in from the older database are untouched, but they are not visible here.\n\nThis usually happens after reinstalling with a different signing method. Sign in again to continue using this install.", comment: "")
+            message: NSLocalizedString("Xix found an older database in another location, so this install opened a fresh, empty database instead. Your installed apps and sign-in from the older database are untouched, but they are not visible here.\n\nThis usually happens after reinstalling with a different signing method. Sign in again to continue using this install.", comment: "")
         )
     }
 
