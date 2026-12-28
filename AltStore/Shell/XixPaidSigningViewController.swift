@@ -23,14 +23,16 @@ final class XixPaidSigningViewController: UITableViewController
 {
     private enum Section: Int, CaseIterable
     {
-        case identity
+        case appleID
+        case paid
         case manage
 
         var title: String
         {
             switch self
             {
-            case .identity: return "签名身份"
+            case .appleID: return "Apple ID"
+            case .paid: return "付费证书"
             case .manage: return "导入与管理"
             }
         }
@@ -39,7 +41,7 @@ final class XixPaidSigningViewController: UITableViewController
     private enum ManageRow: Int, CaseIterable
     {
         case importCertificate
-        case importProfile
+        case profiles
     }
 
     init()
@@ -56,7 +58,7 @@ final class XixPaidSigningViewController: UITableViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        title = "付费证书"
+        title = "签名证书"
         view.backgroundColor = ShellTheme.background
         tableView.backgroundColor = ShellTheme.background
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Cell")
@@ -111,7 +113,8 @@ final class XixPaidSigningViewController: UITableViewController
     {
         switch Section(rawValue: section)
         {
-        case .identity: return 1 + profiles.count
+        case .appleID: return 1
+        case .paid: return max(profiles.count, 1)
         case .manage: return ManageRow.allCases.count
         case .none: return 0
         }
@@ -124,15 +127,22 @@ final class XixPaidSigningViewController: UITableViewController
         cell.accessoryType = .none
         cell.selectionStyle = .default
 
+        cell.tintColor = ShellTheme.accentColor
         switch Section(rawValue: indexPath.section)
         {
-        case .identity where indexPath.row == 0:
+        case .appleID:
             content.text = "Apple ID 签名"
-            content.secondaryText = "免费 ID 证书，7 天续签（底座原流程）"
+            content.secondaryText = "免费 ID 证书，7 天续签。点这里选用，账号在「我的 → Apple ID」管理"
             if !XixPaidSigning.isPaidModeSelected { cell.accessoryType = .checkmark }
 
-        case .identity:
-            let profile = profiles[indexPath.row - 1]
+        case .paid where profiles.isEmpty:
+            content.text = "还没有付费证书"
+            content.secondaryText = "在下面导入证书 zip 包，或 p12 + 描述文件"
+            cell.selectionStyle = .none
+            content.textProperties.color = .secondaryLabel
+
+        case .paid:
+            let profile = profiles[indexPath.row]
             content.text = profile.name
             content.secondaryText = statusText(for: profile)
             if isReady(profile)
@@ -153,11 +163,11 @@ final class XixPaidSigningViewController: UITableViewController
             switch ManageRow(rawValue: indexPath.row)
             {
             case .importCertificate:
-                content.text = "导入 p12 证书"
-                content.secondaryText = "用户自备付费证书，密码只在本机输入"
-            case .importProfile:
-                content.text = "导入描述文件"
-                content.secondaryText = ".mobileprovision，与 p12 配对后可签名"
+                content.text = "导入证书"
+                content.secondaryText = "支持证书 zip 包（自动解包）、p12、描述文件，可多选"
+            case .profiles:
+                content.text = "描述文件"
+                content.secondaryText = "\(XixPaidSigning.readyProfiles().count)/\(XixPaidSigning.allProfiles().count) 可签名，点这里查看和导入"
             case .none:
                 break
             }
@@ -176,15 +186,19 @@ final class XixPaidSigningViewController: UITableViewController
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
     {
         tableView.deselectRow(at: indexPath, animated: true)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         switch Section(rawValue: indexPath.section)
         {
-        case .identity where indexPath.row == 0:
+        case .appleID:
             XixPaidSigning.selectAppleID()
             tableView.reloadData()
 
-        case .identity:
-            let profile = profiles[indexPath.row - 1]
+        case .paid where profiles.isEmpty:
+            break
+
+        case .paid:
+            let profile = profiles[indexPath.row]
             guard isReady(profile) else { return }
             XixPaidSigning.selectPaidProfile(profile)
             tableView.reloadData()
@@ -194,8 +208,8 @@ final class XixPaidSigningViewController: UITableViewController
             {
             case .importCertificate:
                 pushSwiftUIView(CertificatesView(presentingViewController: self),
-                                title: NSLocalizedString("Signing Certificate", comment: ""))
-            case .importProfile:
+                                title: "导入证书")
+            case .profiles:
                 pushSwiftUIView(ProfileManagementView(presentingViewController: self),
                                 title: "描述文件")
             case .none:
