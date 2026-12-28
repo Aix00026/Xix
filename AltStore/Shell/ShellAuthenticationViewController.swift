@@ -146,7 +146,7 @@ private extension ShellAuthenticationViewController
         ])
 
         let titleLabel = UILabel()
-        titleLabel.text = NSLocalizedString("Welcome to openSSS.", comment: "")
+        titleLabel.text = NSLocalizedString("Welcome to Xix.", comment: "")
         titleLabel.font = .systemFont(ofSize: 32, weight: .bold)
         titleLabel.textColor = ShellTheme.primaryText
         titleLabel.numberOfLines = 0
