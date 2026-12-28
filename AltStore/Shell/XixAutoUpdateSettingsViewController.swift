@@ -152,10 +152,10 @@ final class XixAutoUpdateSettingsViewController: UITableViewController
         }
         Task { @MainActor in
             let pending = await checkNowHandler()
-            tableView.reloadData()
+            self.tableView.reloadData()
             if pending.isEmpty
             {
-                showMessage(title: "已是最新",
+                self.showMessage(title: "已是最新",
                             message: "源里没有可更新的应用，或新版已自动安装完成。")
             }
             else
@@ -166,7 +166,7 @@ final class XixAutoUpdateSettingsViewController: UITableViewController
                     if let reason = item.skipReason { line += "\n\(reason)" }
                     return line
                 }
-                showMessage(title: "有 \(pending.count) 个应用可更新",
+                self.showMessage(title: "有 \(pending.count) 个应用可更新",
                             message: lines.joined(separator: "\n"))
             }
         }

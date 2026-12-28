@@ -17,6 +17,7 @@
 
 import UIKit
 import SwiftUI
+import SideSign
 
 final class XixPaidSigningViewController: UITableViewController
 {

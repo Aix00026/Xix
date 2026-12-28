@@ -192,7 +192,7 @@ final class XixChristmasHeaderView: UIView
         {
             color.setFill()
             let ly = groundY - 14 - CGFloat(idx) * 11
-            let lx = 150 + (idx % 2 == 0 ? -7 : 7)
+            let lx: CGFloat = 150 + (idx % 2 == 0 ? -7 : 7)
             UIBezierPath(ovalIn: CGRect(x: lx - 2.5, y: ly - 2.5, width: 5, height: 5)).fill()
         }
         drawStar(c, center: CGPoint(x: 150, y: groundY - 62), radius: 6)
@@ -276,7 +276,7 @@ final class XixChristmasHeaderView: UIView
         c.setLineCap(.round)
         c.move(to: CGPoint(x: startX, y: garlandY))
         c.addQuadCurve(to: CGPoint(x: endX, y: garlandY),
-                       controlPoint: CGPoint(x: (startX + endX) / 2, y: garlandY + 16))
+                       control: CGPoint(x: (startX + endX) / 2, y: garlandY + 16))
         c.strokePath()
         // 红果与小灯
         for i in 0..<7
@@ -549,8 +549,8 @@ final class XixCrystalBallViewController: UIViewController
         Task { @MainActor in
             defer
             {
-                isWorking = false
-                drawButton.isEnabled = true
+                self.isWorking = false
+                self.drawButton.isEnabled = true
             }
             do
             {
@@ -565,18 +565,18 @@ final class XixCrystalBallViewController: UIViewController
                     try? await XixSourceAdder().addSource(
                         url: sourceURL, name: "Aix 软件源")
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    resultLabel.text = (result.already == true)
+                    self.resultLabel.text = (result.already == true)
                         ? "今天已经抽过了：\(days) 天源卡已绑本机，去源页看看吧"
                         : "恭喜中了 \(days) 天源卡！已绑本机自动激活，去源页看看吧"
                 }
                 else if days > 0
                 {
-                    resultLabel.text = "中了 \(days) 天源卡，但源下发失败，明天再点一次补发"
+                    self.resultLabel.text = "中了 \(days) 天源卡，但源下发失败，明天再点一次补发"
                 }
                 else
                 {
                     UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                    resultLabel.text = (result.already == true)
+                    self.resultLabel.text = (result.already == true)
                         ? "今天已经抽过了，明天再来"
                         : "这次没中，明天再来试试手气"
                 }
@@ -584,7 +584,7 @@ final class XixCrystalBallViewController: UIViewController
             catch
             {
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
-                resultLabel.text = (error as? LocalizedError)?.errorDescription
+                self.resultLabel.text = (error as? LocalizedError)?.errorDescription
                     ?? "抽奖失败，请稍后重试"
             }
         }

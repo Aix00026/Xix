@@ -131,23 +131,23 @@ final class XixAixSourceViewController: UIViewController
         Task { @MainActor in
             defer
             {
-                isWorking = false
-                refreshState()
+                self.isWorking = false
+                self.refreshState()
             }
             do
             {
                 try await XixAixSourceActivator.activate(
-                    cardCode: rawCode, sourceAdder: sourceAdder)
-                cardField.text = nil
+                    cardCode: rawCode, sourceAdder: self.sourceAdder)
+                self.cardField.text = nil
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                showMessage(title: "激活成功",
+                self.showMessage(title: "激活成功",
                             message: "Aix 软件源已添加到源页，去源页浏览安装吧。")
             }
             catch
             {
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 // 失败不清空已激活状态；错误文案不含卡密本身。
-                showMessage(title: "激活失败",
+                self.showMessage(title: "激活失败",
                             message: (error as? LocalizedError)?.errorDescription
                                 ?? "激活失败，请稍后重试。")
             }
@@ -165,21 +165,21 @@ final class XixAixSourceViewController: UIViewController
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "解除绑定", style: .destructive) { [weak self] _ in
             guard let self else { return }
-            isWorking = true
-            refreshState()
+            self.isWorking = true
+            self.refreshState()
             Task { @MainActor in
                 defer
                 {
-                    isWorking = false
-                    refreshState()
+                    self.isWorking = false
+                    self.refreshState()
                 }
                 do
                 {
-                    try await XixAixSourceActivator.deactivate(sourceAdder: sourceAdder)
+                    try await XixAixSourceActivator.deactivate(sourceAdder: self.sourceAdder)
                 }
                 catch
                 {
-                    showMessage(title: "解除失败",
+                    self.showMessage(title: "解除失败",
                                 message: (error as? LocalizedError)?.errorDescription
                                     ?? "解除绑定失败，请稍后重试。")
                 }
