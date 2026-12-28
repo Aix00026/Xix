@@ -95,8 +95,8 @@ struct ActiveCertSectionView: View {
                 }
             } else {
                 Text(viewModel.team == nil
-                     ? "No active local certificate found.Import a .p12 file to sign your apps."
-                     : "No active local certificate found.Create a new certificate or import a .p12 file to sign your apps.")
+                     ? "还没有本地证书。导入 p12 或证书 zip 包后就能签名。"
+                     : "还没有本地证书。新建或导入 p12 / 证书 zip 包后就能签名。")
                     .foregroundColor(.secondary)
                     .font(.subheadline)
             }

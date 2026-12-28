@@ -50,7 +50,10 @@ final class SourcesViewController: UICollectionViewController
         #endif
 
         // Set title
-        navigationItem.title = NSLocalizedString("Sources", comment: "")
+        navigationItem.title = "源"
+        #if os(iOS)
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Aix", style: .plain, target: self, action: #selector(openAixSource))
+        #endif
         navigationController?.navigationBar.layoutMargins.left = 20
         
         let layout = self.makeLayout()
@@ -152,7 +155,7 @@ private extension SourcesViewController
             let source = self.dataSource.item(at: indexPath)
             var actions: [UIContextualAction] = []
             
-            if source.identifier != Source.altStoreIdentifier
+            if source.identifier != Source.altStoreIdentifier && !(source.sourceURL.map { XixProtectedSource.isProtectedSource(url: $0) } ?? false)
             {
                 // Prevent users from removing AltStore source.
                 
@@ -193,6 +196,7 @@ private extension SourcesViewController
     {
         // TODO: @mahee96: Need implementation to keep SideStore-Official source always on top
         let fetchRequest = Source.fetchRequest() as NSFetchRequest<Source>
+        fetchRequest.predicate = NSPredicate(format: "%K != %@", #keyPath(Source.identifier), Source.altStoreIdentifier)
         fetchRequest.returnsObjectsAsFaults = false
         fetchRequest.sortDescriptors = [NSSortDescriptor(keyPath: \Source.name, ascending: true),
                                         
@@ -284,7 +288,7 @@ private extension SourcesViewController
             let accessibilityLabel = source.name + "\n" + text + ".\n" + numberOfAppsText
             cell.bannerView.accessibilityLabel = accessibilityLabel
                         
-            if source.identifier != Source.altStoreIdentifier
+            if source.identifier != Source.altStoreIdentifier && !(source.sourceURL.map { XixProtectedSource.isProtectedSource(url: $0) } ?? false)
             {
                 cell.accessories = [.delete(displayed: .whenEditing)]
             }

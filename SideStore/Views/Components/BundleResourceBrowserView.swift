@@ -302,7 +302,7 @@ struct BundleItemRow: View {
         switch item.url.pathExtension.lowercased() {
         case "png", "jpg", "jpeg", "gif", "webp", "tiff", "heic", "bmp", "ico": return .orange
         case "mp3", "wav", "aac", "m4a", "aiff", "caf": return .pink
-        case "mp4", "mov", "avi", "mkv", "m4v": return .purple
+        case "mp4", "mov", "avi", "mkv", "m4v": return .blue
         case "pdf": return .red
         case "plist", "xml", "json": return .green
         case "ipa": return .blue

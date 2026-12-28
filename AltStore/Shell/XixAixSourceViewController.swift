@@ -20,7 +20,6 @@ final class XixAixSourceViewController: UIViewController
 
     private let statusLabel = UILabel()
     private let cardField = UITextField()
-    private let deviceField = UITextField()
     private let activateButton = UIButton(type: .system)
     private let deactivateButton = UIButton(type: .system)
     private let hintLabel = UILabel()
@@ -45,16 +44,12 @@ final class XixAixSourceViewController: UIViewController
         cardField.keyboardType = .asciiCapable
         cardField.delegate = self
 
-        deviceField.placeholder = "本机设备 ID（UDID，只填一次）"
-        deviceField.borderStyle = .roundedRect
-        deviceField.autocapitalizationType = .allCharacters
-        deviceField.autocorrectionType = .no
-        deviceField.keyboardType = .asciiCapable
-        deviceField.returnKeyType = .done
-        deviceField.delegate = self
-        deviceField.text = XixDeviceIDStore.deviceID
 
         activateButton.setTitle("激活并添加源", for: .normal)
+        activateButton.backgroundColor = .black
+        activateButton.setTitleColor(.white, for: .normal)
+        activateButton.layer.cornerRadius = 14
+        activateButton.heightAnchor.constraint(equalToConstant: 50).isActive = true
         activateButton.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         activateButton.addTarget(self, action: #selector(activateTapped), for: .touchUpInside)
 
@@ -72,7 +67,7 @@ final class XixAixSourceViewController: UIViewController
             + "内置源为专属使用，不提供分享或复制源网址。"
 
         let stack = UIStackView(arrangedSubviews: [
-            statusLabel, deviceField, cardField, activateButton, deactivateButton, hintLabel,
+            statusLabel, cardField, activateButton, deactivateButton, hintLabel,
         ])
         stack.axis = .vertical
         stack.spacing = 16
@@ -93,7 +88,6 @@ final class XixAixSourceViewController: UIViewController
         let activated = XixAixSourceStore.isActivated
 
         statusLabel.text = activated ? XixAixSourceStore.displayText : "尚未激活"
-        deviceField.isHidden = activated
         cardField.isHidden = activated
         activateButton.isHidden = activated
         deactivateButton.isHidden = !activated
@@ -109,6 +103,10 @@ final class XixAixSourceViewController: UIViewController
         {
             activateButton.isEnabled = !isWorking
             activateButton.setTitle("激活并添加源", for: .normal)
+        activateButton.backgroundColor = .black
+        activateButton.setTitleColor(.white, for: .normal)
+        activateButton.layer.cornerRadius = 14
+        activateButton.heightAnchor.constraint(equalToConstant: 50).isActive = true
             cardField.isEnabled = !isWorking
         }
         deactivateButton.isEnabled = !isWorking
@@ -117,13 +115,6 @@ final class XixAixSourceViewController: UIViewController
     @objc private func activateTapped()
     {
         guard !isWorking, let rawCode = cardField.text, !rawCode.isEmpty else { return }
-        guard let deviceID = XixDeviceIDStore.normalized(deviceField.text ?? "") else
-        {
-            showMessage(title: "设备 ID 不对",
-                        message: "请填写本机设备 ID（UDID），可在配对信息或 Aix 网页获取设备 ID 处拿到。")
-            return
-        }
-        XixDeviceIDStore.deviceID = deviceID
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         isWorking = true
         refreshState()

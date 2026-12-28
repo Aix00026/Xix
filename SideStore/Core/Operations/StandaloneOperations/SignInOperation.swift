@@ -143,8 +143,26 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
     }
     
     private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
+        do {
+            return try await self.signInOnce(appleID: appleID, password: password)
+        } catch {
+            // Xix: -45063 多为 adi.pb 失效。清掉后换一条 anisette 路自动重试一次。
+            let nsError = error as NSError
+            guard nsError.code == -45063 || "\(error)".contains("45063") else { throw error }
+            self.debugLog("[SignInOperation] -45063, clearing adi.pb and retrying with other anisette mode")
+            AnisetteConfigManager.shared.anisetteAdiBlob = nil
+            UserDefaults.standard.useOnDeviceAnisette.toggle()
+            do {
+                return try await self.signInOnce(appleID: appleID, password: password)
+            } catch {
+                throw OperationError.forbidden(failureReason: "Apple ID 登录验证失败（-45063）。已自动重置并重试仍失败，请等几分钟再试，或到「我的 → Anisette 设置」切换本机/远程模式。")
+            }
+        }
+    }
+
+    private func signInOnce(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
         self.appleIDEmailAddress = appleID
-        
+
         let anisetteData = try await self.getAnisetteData()
         let handler = self.signInHandler
         

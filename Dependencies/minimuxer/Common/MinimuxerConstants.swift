@@ -40,7 +40,7 @@ public enum MinimuxerConstants {
     // <name>" and in the 6-digit code prompt). Not the certificate
     // machineName and not part of the pairing-file identity, so renaming
     // only affects new pairings.
-    public static let defaultHostName = "openSSS"
+    public static let defaultHostName = "Xix"
     public static let defaultHostModel = "Mac17,7"
     public static let defaultBindPort: UInt16 = 0
     public static let defaultAdDomain = ""

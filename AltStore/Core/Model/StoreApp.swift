@@ -693,10 +693,10 @@ public extension StoreApp
         let placeholderChannel = ReleaseTrackType.stable.description
         
         let app = StoreApp(context: context)
-        app.name = "openSSS"
+        app.name = "Xix"
         app.bundleIdentifier = placeholderBundleId
-        app.developerName = "openSSS Team"
-        app.localizedDescription = "openSSS 是第三方应用商店。"
+        app.developerName = "Xix"
+        app.localizedDescription = "Xix 签名软件。"
         app.iconURL = sideStoreAppIconURL        
         app.screenshotURLs = []
         app.sourceIdentifier = placeholderSourceID

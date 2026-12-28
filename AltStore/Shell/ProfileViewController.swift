@@ -45,7 +45,7 @@ final class ProfileViewController: UIViewController
 
     private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate, paidCertificate, profiles, anisette, connection }
     private enum ReminderRow: Int, CaseIterable { case toggle, nextReminder }
-    private enum ManageRow: Int, CaseIterable { case aixSource, autoUpdate, appearance, storage, location }
+    private enum ManageRow: Int, CaseIterable { case autoUpdate, appearance, storage, location }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
     private enum DiagnosticsRow: Int, CaseIterable { case log }
     private enum AboutRow: Int, CaseIterable { case about }
@@ -228,7 +228,7 @@ final class ProfileViewController: UIViewController
                 || settings.authorizationStatus == .provisional else { return }
 
             let content = UNMutableNotificationContent()
-            content.title = "openSSS"
+            content.title = "Xix"
             content.body = NSLocalizedString("An app expires in 24 hours. Open openSSS to renew it.", comment: "")
             content.sound = .default
 
@@ -407,11 +407,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     iconSystemName: "externaldrive", iconTint: accent,
                     title: NSLocalizedString("Storage & Cleanup", comment: ""),
                     value: storageSizeText)
-            case .aixSource:
-                cell.configure(
-                    iconSystemName: "tray.full.fill", iconTint: accent,
-                    title: "Aix 软件源",
-                    value: XixAixSourceStore.displayText)
             case .autoUpdate:
                 cell.configure(
                     iconSystemName: "arrow.triangle.2.circlepath", iconTint: accent,
@@ -505,8 +500,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 navigationController?.pushViewController(ThemePickerViewController(), animated: true)
             case .storage:
                 navigationController?.pushViewController(StorageViewController(), animated: true)
-            case .aixSource:
-                navigationController?.pushViewController(XixAixSourceViewController(), animated: true)
             case .autoUpdate:
                 navigationController?.pushViewController(XixAutoUpdateSettingsViewController(), animated: true)
             case .location:
@@ -521,7 +514,9 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             case .guide:
                 navigationController?.pushViewController(GuideViewController(), animated: true)
             case .community:
-                openWebURL(AppConstants.URLs.sideStoreGitHub, preferredTintColor: ShellTheme.accentColor)
+                let alert = UIAlertController(title: "加入社群", message: "QQ 群：1046179553\n订单有问题或者代理请联系我们", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "知道了", style: .default))
+                present(alert, animated: true)
             case .support:
                 navigationController?.pushViewController(DonationViewController(), animated: true)
             case .none:

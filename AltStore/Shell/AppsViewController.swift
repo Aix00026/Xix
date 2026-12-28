@@ -145,7 +145,7 @@ final class AppsViewController: UIViewController
             ball.modalPresentationStyle = .pageSheet
             if let sheet = ball.sheetPresentationController
             {
-                sheet.detents = [.large()]
+                sheet.detents = [.medium()]
                 sheet.prefersGrabberVisible = true
                 sheet.preferredCornerRadius = 28
             }
@@ -165,7 +165,7 @@ final class AppsViewController: UIViewController
             christmasHeader.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             christmasHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             christmasHeader.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            christmasHeader.heightAnchor.constraint(equalToConstant: 92),
+            christmasHeader.heightAnchor.constraint(equalToConstant: 132),
 
             segmentedTabsView.topAnchor.constraint(equalTo: christmasHeader.bottomAnchor),
             segmentedTabsView.leadingAnchor.constraint(equalTo: view.leadingAnchor),

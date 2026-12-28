@@ -25,7 +25,7 @@ enum ShellAccent: String, CaseIterable, Sendable
     {
         switch self
         {
-        case .violet: return UIColor(hex: 0xD946EF)
+        case .violet: return UIColor(hex: 0x3B82F6)
         case .orange: return UIColor(hex: 0xF97316)
         case .blue: return UIColor(hex: 0x3B82F6)
         case .green: return UIColor(hex: 0x22C55E)
@@ -37,7 +37,7 @@ enum ShellAccent: String, CaseIterable, Sendable
     {
         switch self
         {
-        case .violet: return NSLocalizedString("Violet", comment: "")
+        case .violet: return NSLocalizedString("Blue", comment: "")
         case .orange: return NSLocalizedString("Orange", comment: "")
         case .blue: return NSLocalizedString("Blue", comment: "")
         case .green: return NSLocalizedString("Green", comment: "")
@@ -73,7 +73,7 @@ enum ShellTheme
     static let accentDidChangeNotification = Notification.Name("openSSS.ShellTheme.accentDidChange")
     static let appearanceDidChangeNotification = Notification.Name("openSSS.ShellTheme.appearanceDidChange")
 
-    private static let accentDefaultsKey = "shell.accent"
+    private static let accentDefaultsKey = "shell.accent.v2"
     private static let appearanceDefaultsKey = "shell.appearance"
     static let expiryReminderDefaultsKey = "shell.expiryReminderEnabled"
 
@@ -82,7 +82,7 @@ enum ShellTheme
         get
         {
             guard let rawValue = UserDefaults.standard.string(forKey: accentDefaultsKey),
-                  let accent = ShellAccent(rawValue: rawValue) else { return .violet }
+                  let accent = ShellAccent(rawValue: rawValue) else { return .blue }
             return accent
         }
         set

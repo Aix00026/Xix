@@ -34,9 +34,7 @@ struct ProfileManagementView: View {
     @State private var showAddOptions = false
     @State private var navigateToPortalProfiles = false
 
-    private var allowedImportTypes: [UTType] {
-        [UTType(filenameExtension: "mobileprovision")].compactMap { $0 }
-    }
+    private var allowedImportTypes: [UTType] { [.data] }
 
     private var filteredProfiles: [ALTProvisioningProfile] {
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -134,7 +132,7 @@ struct ProfileManagementView: View {
                                     } label: {
                                         Label("Edit", systemImage: "pencil")
                                     }
-                                    .tint(.purple)
+                                    .tint(.blue)
                                 }
                             }
                             .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -195,7 +193,7 @@ struct ProfileManagementView: View {
                 .animation(.easeInOut, value: viewModel.toastMessage)
             }
         }
-        .navigationTitle("Profile Management")
+        .navigationTitle("描述文件")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 SwiftUI.Button {
@@ -348,13 +346,22 @@ struct ProfileManagementView: View {
     }
 
     private func handleFileSelected(at url: URL) {
+        if url.pathExtension.lowercased() == "zip" {
+            let files = CertificatesViewModel.expandCertificateZip(url)
+            if let profileFile = files.first(where: { $0.pathExtension.lowercased() == "mobileprovision" }) {
+                handleFileSelected(at: profileFile)
+            } else {
+                viewModel.showToast("zip 里没有描述文件")
+            }
+            return
+        }
         do {
             let data = try Data(contentsOf: url)
             let profile = try ALTProvisioningProfile(data: data)
             let analysis = ProfileManager.shared.analyzeCertificates(for: profile)
             self.pendingImport = PendingProfileImport(profile: profile, analysis: analysis)
         } catch {
-            viewModel.showToast("Invalid provisioning profile: \(error.localizedDescription)")
+            viewModel.showToast("描述文件无效")
         }
     }
 
@@ -362,7 +369,7 @@ struct ProfileManagementView: View {
         do {
             _ = try ProfileManager.shared.importProfile(data: profile.data)
             viewModel.loadProfiles(isPullToRefresh: false)
-            viewModel.showToast("Imported '\(profile.name)' successfully")
+            viewModel.showToast("已导入 \(profile.name)")
         } catch {
             viewModel.showToast("Failed to import profile: \(error.localizedDescription)")
         }

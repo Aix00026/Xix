@@ -32,15 +32,8 @@ final class LaunchViewController: UIViewController {
         #endif
 
         #if !os(tvOS)
-            if !UserDefaults.standard.hasCompletedOnboarding {
-                let hostingController = UIHostingController(rootView: OnboardingView { [weak self] in
-                    Task { @MainActor in
-                        self?.transitionToMainInterface()
-                    }
-                })
-                embed(child: hostingController)
-                return
-            }
+            // Xix: 打开直接进四页，不弹配对/登录引导；配对与登录在「我的」里。
+            UserDefaults.standard.hasCompletedOnboarding = true
         #endif
 
         let splashHosting = UIHostingController(rootView: SplashView(viewModel: splashViewModel))
@@ -168,15 +161,6 @@ final class LaunchViewController: UIViewController {
     func finishLaunching() async {
         guard !didFinishLaunching else { return }
 
-        #if !os(tvOS)
-            if !UserDefaults.standard.hasCompletedOnboarding {
-                await AppManager.shared.reconcileInstalledApps()
-                AppManager.shared.updateAllSources { _ in }
-                updateKnownSources()
-                didFinishLaunching = true
-                return
-            }
-        #endif
 
         didFinishLaunching = true
         
@@ -265,9 +249,7 @@ final class LaunchViewController: UIViewController {
                 // earlier reads a still-starting boot as "no pairing file"
                 // and the prompt is skipped entirely.
                 await AppBootManager.shared.waitForBootSequence()
-                if AppBootManager.shared.needsPairingPrompt {
-                    await AppBootManager.shared.promptForPairing(on: self)
-                }
+                // Xix: 启动不弹配对框，配对入口在「我的」。
                 
                 if AppBootManager.shared.needsSideJITPrompt {
                     SideJITManager.shared.presentJITPrompt(presentingVC: self)

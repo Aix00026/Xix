@@ -97,7 +97,7 @@ enum XixAixSourceError: LocalizedError
         case .invalidCardFormat:
             return "卡密格式不正确，源卡卡密以 \(XixAixSourceConfig.cardPrefix) 开头。"
         case .missingDeviceID:
-            return "先填写本机设备 ID（UDID）再激活。设备 ID 可在配对信息或 Aix 网页获取设备 ID 处拿到。"
+            return "先配对设备，再激活。配对在「我的 → 设备」里。"
         case .serverRejected(let message):
             return message
         case .network:
@@ -242,10 +242,10 @@ enum XixAixSourceActivator
         {
             throw XixAixSourceError.endpointNotConfigured
         }
-        guard let udid = XixDeviceIDStore.deviceID else
-        {
-            throw XixAixSourceError.missingDeviceID
-        }
+        let udid: String
+        do { udid = try await safeFetchUDID() }
+        catch { throw XixAixSourceError.serverRejected(message: "先配对设备，再激活。配对在「我的 → 设备」里。") }
+        XixDeviceIDStore.deviceID = udid
         let cardCode = try normalizedCardCode(rawCode)
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"

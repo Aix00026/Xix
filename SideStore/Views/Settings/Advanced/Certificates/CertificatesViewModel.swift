@@ -21,9 +21,9 @@ enum PrivateKeyImportError: LocalizedError {
     
     var errorDescription: String? {
         switch self {
-        case .isCertificate:    return "The selected file is a certificate, not a private key."
-        case .invalidKey:       return "The input does not contain a valid private key."
-        case .conversionFailed: return "Failed to convert binary private key to PEM format."
+        case .isCertificate:    return "所选文件是证书，不是私钥。"
+        case .invalidKey:       return "内容不是有效的私钥。"
+        case .conversionFailed: return "私钥转换失败。"
         }
     }
 }
@@ -68,7 +68,7 @@ class CertificatesViewModel: ObservableObject {
     @Published var showFailuresAlert: Bool = false
     
     var importSummaryMessage: String {
-        "Certificate import completed.\nSuccess: \(importSuccessCount)\nFailed: \(importFailedCount)"
+        "证书导入完成。\n成功：\(importSuccessCount)\n失败：\(importFailedCount)"
     }
     
     var failuresAlertMessage: String {
@@ -205,7 +205,33 @@ class CertificatesViewModel: ObservableObject {
     }
     
     func startBulkImport(urls: [URL]) {
-        self.pendingImports     = urls.map { PendingImport(url: $0, filename: $0.lastPathComponent) }
+        // Xix: 支持 zip 证书包，自动解出 p12 + 描述文件 + 密码文件。
+        var expanded: [URL] = []
+        for url in urls {
+            if url.pathExtension.lowercased() == "zip" {
+                expanded.append(contentsOf: Self.expandCertificateZip(url))
+            } else {
+                expanded.append(url)
+            }
+        }
+        // 密码文件（密码.txt / password.txt 等）先读，p12 免手输。
+        for url in expanded where ["txt", ""].contains(url.pathExtension.lowercased()) {
+            let name = url.lastPathComponent.lowercased()
+            if name.contains("密码") || name.contains("password") || name.contains("pass") {
+                if let text = try? String(contentsOf: url, encoding: .utf8) {
+                    let pwd = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !pwd.isEmpty { self.lastUsedPassword = pwd }
+                }
+            }
+        }
+        let importable = expanded.filter {
+            ["p12", "pfx", "pkcs12", "der", "cer", "crt", "pem", "mobileprovision"].contains($0.pathExtension.lowercased())
+        }
+        if importable.isEmpty {
+            self.errorMessage = "没有找到可导入的证书文件，请选择 p12、描述文件或证书 zip 包。"
+            return
+        }
+        self.pendingImports     = importable.map { PendingImport(url: $0, filename: $0.lastPathComponent) }
         self.currentImportIndex = 0
         self.importSuccessCount = 0
         self.importFailedCount  = 0
@@ -234,6 +260,19 @@ class CertificatesViewModel: ObservableObject {
             return
         }
         
+        if pending.url.pathExtension.lowercased() == "mobileprovision" {
+            do {
+                _ = try ProfileManager.shared.importProfile(data: certData)
+                importSuccessCount += 1
+            } catch {
+                failedImportsList.append("\(pending.filename)：描述文件导入失败")
+                importFailedCount += 1
+            }
+            currentImportIndex += 1
+            processNextImport()
+            return
+        }
+
         if let rawCert = ALTX509Certificate(data: certData) {
             if isDuplicate(cert: rawCert, importedSerials: importedSerialsThisBatch) {
                 failedImportsList.append("\(pending.filename): Duplicate certificate (already imported).")
@@ -284,7 +323,8 @@ class CertificatesViewModel: ObservableObject {
                 processNextImport()
                 return
             } catch ALTCertificateError.decryptionFailed {
-                DispatchQueue.main.async {
+                // 等选文件器完全消失再弹密码框，否则 SwiftUI 会吞掉弹窗。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
                     self.importPasswordInput         = ""
                     self.showPasswordPromptForImport = true
                 }
@@ -334,7 +374,7 @@ class CertificatesViewModel: ObservableObject {
             currentImportIndex += 1
             processNextImport()
         } catch ALTCertificateError.decryptionFailed {
-            self.errorMessage = "Incorrect password for " + pending.filename
+            self.errorMessage = pending.filename + " 密码不正确"
         } catch {
             self.showPasswordPromptForImport = false
             failedImportsList.append("\(pending.filename): \(error.localizedDescription)")
@@ -346,6 +386,7 @@ class CertificatesViewModel: ObservableObject {
     
     func cancelImport() {
         self.showPasswordPromptForImport = false
+        guard currentImportIndex < pendingImports.count else { return }
         let pending = pendingImports[currentImportIndex]
         failedImportsList.append("\(pending.filename): Password required but skipped.")
         importFailedCount += 1
@@ -354,7 +395,35 @@ class CertificatesViewModel: ObservableObject {
     }
     
     private func showImportSummaryAlert() {
-        self.showImportSummary = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            self.showImportSummary = true
+        }
+    }
+
+    /// 解压证书 zip 到临时目录，递归收集证书/描述文件/密码文件。
+    /// 校验条目路径防 zip-slip，限制数量。
+    static func expandCertificateZip(_ url: URL) -> [URL] {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xix-cert-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+            try FileManager.default.unzipArchive(at: url, to: dest)
+        } catch {
+            return []
+        }
+        var results: [URL] = []
+        let destPath = dest.standardizedFileURL.path
+        if let enumerator = FileManager.default.enumerator(at: dest, includingPropertiesForKeys: nil) {
+            for case let file as URL in enumerator {
+                guard file.standardizedFileURL.path.hasPrefix(destPath) else { continue }
+                if file.lastPathComponent.hasPrefix(".") { continue }
+                results.append(file)
+                if results.count >= 50 { break }
+            }
+        }
+        return results
     }
     
     func createCertificate(machineName: String, type: CertificateType = .development, presentingViewController: UIViewController?) {

@@ -15,9 +15,7 @@ struct CertificatesView: View {
     
     @StateObject private var viewModel = CertificatesViewModel()
     
-    private var allowedImportTypes: [UTType] {
-        ["p12", "pfx", "pkcs12", "der", "cer", "crt", "pem"].compactMap { UTType(filenameExtension: $0) }
-    }
+    private var allowedImportTypes: [UTType] { [.data] }
     private var allowedKeyImportTypes: [UTType] {
         ["key", "pem", "der"].compactMap { UTType(filenameExtension: $0) }
     }
@@ -85,7 +83,7 @@ struct CertificatesView: View {
                     }
                 }
             }
-            .navigationTitle("Certificates")
+            .navigationTitle("证书")
             .toolbar {
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
                     SwiftUI.Button {
@@ -98,17 +96,17 @@ struct CertificatesView: View {
                     SwiftUI.Button {
                         showCreateSheet = true
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: "square.and.arrow.down")
                     }
-                    .accessibilityLabel("Create Certificate")
+                    .accessibilityLabel("新建证书")
                     .disabled(viewModel.team == nil)
-                    
+
                     SwiftUI.Button {
                         importCertificatesAction()
                     } label: {
-                        Image(systemName: "square.and.arrow.down")
+                        Image(systemName: "plus")
                     }
-                    .accessibilityLabel("Import Certificates")
+                    .accessibilityLabel("导入证书")
                 }
             }
             .onAppear {
@@ -119,10 +117,10 @@ struct CertificatesView: View {
             
             if viewModel.isLoading { LoadingOverlay() }
         }
-        .alert("Error", isPresented: $viewModel.showErrorAlert) {
-            SwiftUI.Button("OK", role: .cancel) { viewModel.errorMessage = nil }
+        .alert("出错了", isPresented: $viewModel.showErrorAlert) {
+            SwiftUI.Button("知道了", role: .cancel) { viewModel.errorMessage = nil }
         } message: {
-            Text(viewModel.errorMessage ?? "An unknown error occurred.")
+            Text(viewModel.errorMessage ?? "未知错误。")
         }
         .sheet(isPresented: $showCreateSheet) {
             CreateCertificateSheetView(
@@ -133,7 +131,7 @@ struct CertificatesView: View {
         }
         .alert("Deactivate Certificate", isPresented: $showDeactivateConfirmation) {
             SwiftUI.Button("Deactivate", role: .destructive) { viewModel.deactivateActiveCertificate() }
-            SwiftUI.Button("Cancel", role: .cancel) {}
+            SwiftUI.Button("取消", role: .cancel) {}
         } message: {
             Text("Are you sure you want to deactivate the active signing certificate locally?")
         }
@@ -141,32 +139,32 @@ struct CertificatesView: View {
             SwiftUI.Button("Delete", role: .destructive) {
                 if let cert = certificateToDelete { viewModel.deleteCertificate(cert) }
             }
-            SwiftUI.Button("Cancel", role: .cancel) {}
+            SwiftUI.Button("取消", role: .cancel) {}
         } message: {
             Text("Are you sure you want to delete this certificate locally? This will remove it from the cached local store.")
         }
-        .alert("Import Certificate Password", isPresented: $viewModel.showPasswordPromptForImport) {
-            SecureField("Password", text: $viewModel.importPasswordInput)
-            SwiftUI.Button("Import") { viewModel.submitImportPassword() }
-            SwiftUI.Button("Cancel", role: .cancel) { viewModel.cancelImport() }
+        .alert("输入证书密码", isPresented: $viewModel.showPasswordPromptForImport) {
+            SecureField("密码", text: $viewModel.importPasswordInput)
+            SwiftUI.Button("导入") { viewModel.submitImportPassword() }
+            SwiftUI.Button("取消", role: .cancel) { viewModel.cancelImport() }
         } message: {
-            Text("Enter the password to decrypt the imported certificate file.\n\nFile: \(viewModel.currentImportFilename)")
+            Text("输入密码解密证书文件。\n\n文件：\(viewModel.currentImportFilename)")
         }
         .alert("Success", isPresented: $viewModel.showAlert) {
-            SwiftUI.Button("OK", role: .cancel) { viewModel.alertMessage = nil }
+            SwiftUI.Button("知道了", role: .cancel) { viewModel.alertMessage = nil }
         } message: {
             Text(viewModel.alertMessage ?? "")
         }
-        .alert("Import Summary", isPresented: $viewModel.showImportSummary) {
+        .alert("导入结果", isPresented: $viewModel.showImportSummary) {
             if viewModel.importFailedCount > 0 {
-                SwiftUI.Button("Show Failed") {
+                SwiftUI.Button("查看失败") {
                     DispatchQueue.main.async {
                         viewModel.showFailuresAlert = true
                     }
                 }
-                SwiftUI.Button("OK", role: .cancel) {}
+                SwiftUI.Button("知道了", role: .cancel) {}
             } else {
-                SwiftUI.Button("OK", role: .cancel) {}
+                SwiftUI.Button("知道了", role: .cancel) {}
             }
         } message: {
             Text(viewModel.importSummaryMessage)
@@ -182,13 +180,13 @@ struct CertificatesView: View {
                 }
                 .listRowBackground(Color.shellCard)
                 .shellListBackground()
-                .navigationTitle("Import Failures")
+                .navigationTitle("导入失败")
                 #if !os(tvOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        SwiftUI.Button("Done") {
+                        SwiftUI.Button("完成") {
                             viewModel.showFailuresAlert = false
                         }
                     }
@@ -202,7 +200,7 @@ struct CertificatesView: View {
                     CertificateExporter.shareP12(signable, password: exportPasswordInput, onShare: { viewModel.shareURL = $0 }) { viewModel.errorMessage = $0 }
                 }
             }
-            SwiftUI.Button("Cancel", role: .cancel) {}
+            SwiftUI.Button("取消", role: .cancel) {}
         } message: {
             Text("Set a password to encrypt the exported .p12 certificate file.")
         }
@@ -213,7 +211,7 @@ struct CertificatesView: View {
                     certificateToClearKeyFor = nil
                 }
             }
-            SwiftUI.Button("Cancel", role: .cancel) { certificateToClearKeyFor = nil }
+            SwiftUI.Button("取消", role: .cancel) { certificateToClearKeyFor = nil }
         } message: {
             if let cert = certificateToClearKeyFor {
                 Text("This will clear the locally stored private key of this certificate.\n\nName: \(cert.name)\nS/N: \(cert.serialNumber)")
@@ -229,7 +227,7 @@ struct CertificatesView: View {
             case .success(let urls):
                 switch fileImportMode {
                 case .certificate:
-                    viewModel.startBulkImport(urls: urls)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { viewModel.startBulkImport(urls: urls) }
                 case .privateKey:
                     if let url = urls.first, let cert = certificateToAddKeyFor {
                         _ = url.startAccessingSecurityScopedResource()
@@ -391,7 +389,7 @@ private struct CreateCertificateSheetView: View {
     var presentingViewController: UIViewController?
     @Binding var isPresented: Bool
 
-    @State private var machineName: String = "openSSS - \(UIDevice.current.name)"
+    @State private var machineName: String = "Xix - \(UIDevice.current.name)"
     @State private var selectedCertificateType: CertificateType = .development
 
     private var isPaidWarningVisible: Bool {

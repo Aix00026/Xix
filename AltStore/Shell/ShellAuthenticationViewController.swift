@@ -162,7 +162,7 @@ private extension ShellAuthenticationViewController
         signInButton.setTitle(NSLocalizedString("Sign in", comment: ""), for: .normal)
         signInButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         signInButton.setTitleColor(.white, for: .normal)
-        signInButton.backgroundColor = ShellTheme.accentColor
+        signInButton.backgroundColor = .black
         signInButton.clipsToBounds = true
         signInButton.layer.cornerRadius = 16
         signInButton.addTarget(self, action: #selector(authenticate), for: .touchUpInside)

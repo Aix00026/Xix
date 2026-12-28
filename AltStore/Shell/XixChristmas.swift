@@ -89,7 +89,7 @@ final class XixChristmasHeaderView: UIView
 
         titleLabel.text = "Xix"
         titleLabel.font = .systemFont(ofSize: 40, weight: .bold)
-        titleLabel.textColor = ShellTheme.primaryText
+        titleLabel.textColor = .white
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(titleLabel)
 
@@ -109,10 +109,10 @@ final class XixChristmasHeaderView: UIView
             snowView.trailingAnchor.constraint(equalTo: trailingAnchor),
             snowView.topAnchor.constraint(equalTo: topAnchor),
             snowView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ballButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -64),
+            ballButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             ballButton.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            ballButton.widthAnchor.constraint(equalToConstant: 64),
-            ballButton.heightAnchor.constraint(equalToConstant: 84),
+            ballButton.widthAnchor.constraint(equalToConstant: 52),
+            ballButton.heightAnchor.constraint(equalToConstant: 64),
         ])
         // 挂饰轻轻摆动
         let swing = CABasicAnimation(keyPath: "transform.rotation.z")
@@ -142,115 +142,184 @@ final class XixChristmasHeaderView: UIView
         drawGarlandAndBall(c, in: rect)
     }
 
-    /// Xix 标题头上的圣诞帽（标题在左上，帽子扣在第一个 X 上方）
-    private func drawSantaHat(_ c: CGContext)
+    private var isDark: Bool { traitCollection.userInterfaceStyle == .dark }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
     {
-        let hat = UIBezierPath()
-        hat.move(to: CGPoint(x: 26, y: 30))
-        hat.addQuadCurve(to: CGPoint(x: 78, y: 16),
-                         controlPoint: CGPoint(x: 44, y: 2))
-        hat.addQuadCurve(to: CGPoint(x: 70, y: 34),
-                         controlPoint: CGPoint(x: 74, y: 26))
-        hat.close()
-        UIColor.systemRed.setFill()
-        hat.fill()
-        // 帽檐
-        let brim = UIBezierPath(roundedRect: CGRect(x: 22, y: 28, width: 54, height: 11),
-                                cornerRadius: 5.5)
-        UIColor.white.setFill()
-        brim.fill()
-        // 帽尖绒球
-        UIColor.white.setFill()
-        UIBezierPath(ovalIn: CGRect(x: 72, y: 8, width: 15, height: 15)).fill()
+        super.traitCollectionDidChange(previousTraitCollection)
+        titleLabel.textColor = .white
+        setNeedsDisplay()
     }
 
-    /// 底部雪地 + 圣诞树 + 雪屋 + 普通雪松
+    /// Xix 标题头上的圣诞帽（比例与标题字号匹配，不拉伸）
+    private func drawSantaHat(_ c: CGContext)
+    {
+        // 帽身：柔和弧线，尖端右垂
+        let hat = UIBezierPath()
+        hat.move(to: CGPoint(x: 24, y: 34))
+        hat.addCurve(to: CGPoint(x: 66, y: 12),
+                     controlPoint1: CGPoint(x: 30, y: 14),
+                     controlPoint2: CGPoint(x: 48, y: 6))
+        hat.addCurve(to: CGPoint(x: 72, y: 30),
+                     controlPoint1: CGPoint(x: 76, y: 16),
+                     controlPoint2: CGPoint(x: 74, y: 24))
+        hat.addLine(to: CGPoint(x: 58, y: 36))
+        hat.close()
+        UIColor(red: 0.82, green: 0.16, blue: 0.20, alpha: 1).setFill()
+        hat.fill()
+        // 帽檐（微倾斜胶囊）
+        c.saveGState()
+        c.translateBy(x: 42, y: 36)
+        c.rotate(by: -0.06)
+        UIColor.white.setFill()
+        UIBezierPath(roundedRect: CGRect(x: -21, y: -5, width: 42, height: 10),
+                     cornerRadius: 5).fill()
+        c.restoreGState()
+        // 绒球
+        UIColor.white.setFill()
+        UIBezierPath(ovalIn: CGRect(x: 64, y: 6, width: 13, height: 13)).fill()
+    }
+
+    /// 底部村庄：一间雪屋 + 圣诞树 + 雪松，雪地渐隐融入背景（无白杠）
     private func drawVillage(_ c: CGContext, in rect: CGRect)
     {
-        let groundY = rect.height - 6
-        // 远山雪松剪影
-        UIColor.systemBlue.withAlphaComponent(0.16).setFill()
-        var x: CGFloat = 90
-        var i = 0
-        while x < rect.width - 10
+        let groundY = rect.height - 18
+        // 远景雪丘（柔和曲线）
+        let hill = UIBezierPath()
+        hill.move(to: CGPoint(x: 0, y: rect.height))
+        hill.addLine(to: CGPoint(x: 0, y: groundY + 6))
+        hill.addCurve(to: CGPoint(x: rect.width * 0.55, y: groundY + 2),
+                      controlPoint1: CGPoint(x: rect.width * 0.22, y: groundY - 8),
+                      controlPoint2: CGPoint(x: rect.width * 0.38, y: groundY + 8))
+        hill.addCurve(to: CGPoint(x: rect.width, y: groundY + 8),
+                      controlPoint1: CGPoint(x: rect.width * 0.72, y: groundY - 4),
+                      controlPoint2: CGPoint(x: rect.width * 0.88, y: groundY + 10))
+        hill.addLine(to: CGPoint(x: rect.width, y: rect.height))
+        hill.close()
+        c.saveGState()
+        hill.addClip()
+        let snowTop = isDark ? UIColor(red: 0.16, green: 0.20, blue: 0.30, alpha: 1)
+                             : UIColor(red: 0.90, green: 0.94, blue: 1.0, alpha: 1)
+        let snowBottom = ShellTheme.background
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                     colors: [snowTop.cgColor, snowBottom.cgColor] as CFArray,
+                                     locations: [0, 1])
         {
-            let h: CGFloat = (i % 2 == 0) ? 34 : 24
+            c.drawLinearGradient(gradient,
+                                 start: CGPoint(x: 0, y: groundY - 10),
+                                 end: CGPoint(x: 0, y: rect.height), options: [])
+        }
+        c.restoreGState()
+
+        // 远山雪松剪影（淡）
+        (isDark ? UIColor(red: 0.35, green: 0.50, blue: 0.75, alpha: 0.28)
+                : UIColor(red: 0.45, green: 0.62, blue: 0.85, alpha: 0.30)).setFill()
+        var x: CGFloat = rect.width * 0.30
+        var i = 0
+        while x < rect.width - 30
+        {
+            let h: CGFloat = (i % 2 == 0) ? 30 : 21
             let tree = UIBezierPath()
-            tree.move(to: CGPoint(x: x, y: groundY))
-            tree.addLine(to: CGPoint(x: x + 11, y: groundY - h))
-            tree.addLine(to: CGPoint(x: x + 22, y: groundY))
+            tree.move(to: CGPoint(x: x, y: groundY + 4))
+            tree.addLine(to: CGPoint(x: x + 9, y: groundY + 4 - h))
+            tree.addLine(to: CGPoint(x: x + 18, y: groundY + 4))
             tree.close()
             tree.fill()
-            x += 24
+            x += 21
             i += 1
         }
-        // 圣诞树（带彩灯与星星）
-        drawPine(c, centerX: 150, groundY: groundY, height: 58,
-                 color: UIColor(red: 0.08, green: 0.42, blue: 0.24, alpha: 1))
-        let lights: [UIColor] = [.systemYellow, .systemRed, .systemOrange, .systemPink]
+
+        // 圣诞树（左中，精致分层 + 彩灯 + 星星）
+        let treeX = rect.width * 0.42
+        drawPine(c, centerX: treeX, groundY: groundY + 6, height: 62,
+                 color: UIColor(red: 0.10, green: 0.42, blue: 0.26, alpha: 1))
+        let lights: [UIColor] = [.systemYellow, .systemRed, .systemOrange, .systemPink, .systemTeal]
         for (idx, color) in lights.enumerated()
         {
             color.setFill()
-            let ly = groundY - 14 - CGFloat(idx) * 11
-            let lx: CGFloat = 150 + (idx % 2 == 0 ? -7 : 7)
-            UIBezierPath(ovalIn: CGRect(x: lx - 2.5, y: ly - 2.5, width: 5, height: 5)).fill()
+            let ly = groundY - 8 - CGFloat(idx) * 10
+            let lx = treeX + (idx % 2 == 0 ? -8 : 8) * (1 - CGFloat(idx) * 0.12)
+            UIBezierPath(ovalIn: CGRect(x: lx - 2.2, y: ly - 2.2, width: 4.4, height: 4.4)).fill()
         }
-        drawStar(c, center: CGPoint(x: 150, y: groundY - 62), radius: 6)
-        // 雪屋两间
-        drawHouse(c, x: 196, groundY: groundY, width: 46, height: 30)
-        drawHouse(c, x: 258, groundY: groundY, width: 34, height: 23)
-        // 普通雪松（白绿）
-        drawPine(c, centerX: 316, groundY: groundY, height: 42,
-                 color: UIColor(red: 0.45, green: 0.62, blue: 0.55, alpha: 1))
-        // 雪地
-        UIColor.white.withAlphaComponent(0.85).setFill()
-        UIBezierPath(rect: CGRect(x: 0, y: groundY, width: rect.width, height: 6)).fill()
+        drawStar(c, center: CGPoint(x: treeX, y: groundY - 60), radius: 5.5)
+
+        // 一间雪屋（右中）
+        drawHouse(c, x: rect.width * 0.58, groundY: groundY + 6, width: 52, height: 34)
+
+        // 普通雪松（屋旁）
+        drawPine(c, centerX: rect.width * 0.58 + 72, groundY: groundY + 6, height: 44,
+                 color: UIColor(red: 0.30, green: 0.52, blue: 0.44, alpha: 1))
     }
 
     private func drawPine(_ c: CGContext, centerX: CGFloat, groundY: CGFloat,
                           height: CGFloat, color: UIColor)
     {
-        color.setFill()
+        // 树干
+        UIColor(red: 0.42, green: 0.28, blue: 0.18, alpha: 1).setFill()
+        UIBezierPath(roundedRect: CGRect(x: centerX - 2.5, y: groundY - 6, width: 5, height: 6),
+                     cornerRadius: 1.5).fill()
         for tier in 0..<3
         {
-            let tierH = height * 0.42
-            let bottom = groundY - CGFloat(tier) * height * 0.27
-            let halfW = height * (0.34 - CGFloat(tier) * 0.08)
+            let tierH = height * 0.44
+            let bottom = groundY - 4 - CGFloat(tier) * height * 0.26
+            let halfW = height * (0.32 - CGFloat(tier) * 0.075)
             let path = UIBezierPath()
             path.move(to: CGPoint(x: centerX - halfW, y: bottom))
-            path.addLine(to: CGPoint(x: centerX, y: bottom - tierH))
-            path.addLine(to: CGPoint(x: centerX + halfW, y: bottom))
+            path.addQuadCurve(to: CGPoint(x: centerX, y: bottom - tierH),
+                              controlPoint: CGPoint(x: centerX - halfW * 0.35, y: bottom - tierH * 0.55))
+            path.addQuadCurve(to: CGPoint(x: centerX + halfW, y: bottom),
+                              controlPoint: CGPoint(x: centerX + halfW * 0.35, y: bottom - tierH * 0.55))
+            path.addQuadCurve(to: CGPoint(x: centerX - halfW, y: bottom),
+                              controlPoint: CGPoint(x: centerX, y: bottom + 4))
             path.close()
+            color.setFill()
             path.fill()
+            // 积雪高光
+            UIColor.white.withAlphaComponent(isDark ? 0.35 : 0.55).setFill()
+            UIBezierPath(ovalIn: CGRect(x: centerX - halfW * 0.55, y: bottom - 3,
+                                        width: halfW * 0.7, height: 4)).fill()
         }
-        UIColor.brown.setFill()
-        UIBezierPath(rect: CGRect(x: centerX - 3, y: groundY - 5, width: 6, height: 5)).fill()
     }
 
     private func drawHouse(_ c: CGContext, x: CGFloat, groundY: CGFloat,
                            width: CGFloat, height: CGFloat)
     {
-        UIColor(red: 0.72, green: 0.42, blue: 0.24, alpha: 1).setFill()
-        UIBezierPath(rect: CGRect(x: x, y: groundY - height, width: width, height: height)).fill()
-        // 雪屋顶
+        // 墙体（暖木色，圆角）
+        UIColor(red: 0.66, green: 0.42, blue: 0.28, alpha: 1).setFill()
+        UIBezierPath(roundedRect: CGRect(x: x, y: groundY - height, width: width, height: height),
+                     cornerRadius: 3).fill()
+        // 雪屋顶（厚雪弧线）
         UIColor.white.setFill()
         let roof = UIBezierPath()
-        roof.move(to: CGPoint(x: x - 4, y: groundY - height))
-        roof.addLine(to: CGPoint(x: x + width / 2, y: groundY - height - 13))
-        roof.addLine(to: CGPoint(x: x + width + 4, y: groundY - height))
+        roof.move(to: CGPoint(x: x - 5, y: groundY - height + 2))
+        roof.addQuadCurve(to: CGPoint(x: x + width / 2, y: groundY - height - 15),
+                          controlPoint: CGPoint(x: x + width * 0.22, y: groundY - height - 11))
+        roof.addQuadCurve(to: CGPoint(x: x + width + 5, y: groundY - height + 2),
+                          controlPoint: CGPoint(x: x + width * 0.78, y: groundY - height - 11))
+        roof.addQuadCurve(to: CGPoint(x: x - 5, y: groundY - height + 2),
+                          controlPoint: CGPoint(x: x + width / 2, y: groundY - height + 7))
         roof.close()
         roof.fill()
-        // 暖窗
-        UIColor.systemYellow.setFill()
-        UIBezierPath(rect: CGRect(x: x + width * 0.18, y: groundY - height * 0.62,
-                                  width: 8, height: 9)).fill()
-        UIBezierPath(rect: CGRect(x: x + width * 0.62, y: groundY - height * 0.62,
-                                  width: 8, height: 9)).fill()
+        // 烟囱 + 烟
+        UIColor(red: 0.55, green: 0.35, blue: 0.25, alpha: 1).setFill()
+        UIBezierPath(rect: CGRect(x: x + width * 0.68, y: groundY - height - 12, width: 7, height: 12)).fill()
+        UIColor.white.withAlphaComponent(0.7).setFill()
+        UIBezierPath(ovalIn: CGRect(x: x + width * 0.68, y: groundY - height - 19, width: 8, height: 6)).fill()
+        UIBezierPath(ovalIn: CGRect(x: x + width * 0.68 + 3, y: groundY - height - 24, width: 6, height: 5)).fill()
+        // 门 + 暖窗（圆角、发光）
+        UIColor(red: 0.45, green: 0.26, blue: 0.16, alpha: 1).setFill()
+        UIBezierPath(roundedRect: CGRect(x: x + width * 0.42, y: groundY - 18, width: 11, height: 18),
+                     cornerRadius: 4).fill()
+        UIColor(red: 1.0, green: 0.78, blue: 0.35, alpha: 1).setFill()
+        UIBezierPath(roundedRect: CGRect(x: x + width * 0.14, y: groundY - height * 0.66, width: 10, height: 11),
+                     cornerRadius: 2).fill()
+        UIBezierPath(roundedRect: CGRect(x: x + width * 0.74, y: groundY - height * 0.66, width: 10, height: 11),
+                     cornerRadius: 2).fill()
     }
 
     private func drawStar(_ c: CGContext, center: CGPoint, radius: CGFloat)
     {
-        UIColor.systemYellow.setFill()
+        UIColor(red: 1.0, green: 0.80, blue: 0.25, alpha: 1).setFill()
         let path = UIBezierPath()
         for i in 0..<10
         {
@@ -264,50 +333,58 @@ final class XixChristmasHeaderView: UIView
         path.fill()
     }
 
-    /// 灵动岛下挂式：松枝花环 + 挂雪花 + 水晶球（可点区域与 ballButton 对齐）
+    /// 右上角 ➕ 下面吊着的水晶球挂件（小巧、轻摆、可点）
     private func drawGarlandAndBall(_ c: CGContext, in rect: CGRect)
     {
-        let garlandY: CGFloat = 12
-        let startX = rect.width - 210
-        let endX = rect.width - 70
-        // 松枝
-        c.setStrokeColor(UIColor(red: 0.10, green: 0.38, blue: 0.22, alpha: 1).cgColor)
-        c.setLineWidth(7)
+        // 灵动岛下松枝花环（居中轻摆视觉）：松枝弧 + 雪花 + 红球
+        c.setStrokeColor(UIColor(red: 0.12, green: 0.42, blue: 0.26, alpha: 1).cgColor)
+        c.setLineWidth(4)
         c.setLineCap(.round)
-        c.move(to: CGPoint(x: startX, y: garlandY))
-        c.addQuadCurve(to: CGPoint(x: endX, y: garlandY),
-                       control: CGPoint(x: (startX + endX) / 2, y: garlandY + 16))
-        c.strokePath()
-        // 红果与小灯
-        for i in 0..<7
-        {
-            let t = CGFloat(i) / 6
-            let gx = startX + (endX - startX) * t
-            let gy = garlandY + sin(t * .pi) * 8
-            (i % 2 == 0 ? UIColor.systemRed : UIColor.systemYellow).setFill()
-            UIBezierPath(ovalIn: CGRect(x: gx - 3.5, y: gy - 3.5, width: 7, height: 7)).fill()
+        let garland = UIBezierPath()
+        garland.move(to: CGPoint(x: rect.width/2 - 46, y: 2))
+        garland.addQuadCurve(to: CGPoint(x: rect.width/2 + 46, y: 2),
+                             controlPoint: CGPoint(x: rect.width/2, y: 26))
+        garland.stroke()
+        for (dx, dy) in [(-30.0, 10.0), (0.0, 16.0), (30.0, 10.0)] {
+            UIColor.systemRed.setFill()
+            UIBezierPath(ovalIn: CGRect(x: rect.width/2 + dx - 3, y: dy, width: 6, height: 6)).fill()
         }
-        // 挂雪花（左）
-        let flakeCenter = CGPoint(x: startX + 42, y: garlandY + 34)
-        c.setStrokeColor(UIColor.systemBlue.withAlphaComponent(0.75).cgColor)
-        c.setLineWidth(1.2)
-        c.move(to: CGPoint(x: flakeCenter.x, y: garlandY + 6))
-        c.addLine(to: CGPoint(x: flakeCenter.x, y: flakeCenter.y - 10))
-        c.strokePath()
-        if let flake = UIImage(systemName: "snowflake")?
-            .withTintColor(.systemBlue, renderingMode: .alwaysOriginal)
-        {
-            flake.draw(in: CGRect(x: flakeCenter.x - 11, y: flakeCenter.y - 11,
-                                  width: 22, height: 22))
+        UIColor.white.setStroke()
+        c.setLineWidth(1.3)
+        for dx in [-16.0, 16.0] {
+            let cx = rect.width/2 + dx; let cy = 13.0
+            for angle in [0.0, Double.pi/3, 2*Double.pi/3] {
+                c.move(to: CGPoint(x: cx - cos(angle)*5, y: cy - sin(angle)*5))
+                c.addLine(to: CGPoint(x: cx + cos(angle)*5, y: cy + sin(angle)*5))
+            }
         }
-        // 水晶球（右，挂在花环下）
-        let ballCenter = CGPoint(x: rect.width - 96, y: 56)
-        c.setStrokeColor(UIColor.systemYellow.cgColor)
+        c.strokePath()
+        let ballCenter = CGPoint(x: rect.width - 34, y: 42)
+        // 吊绳
+        c.setStrokeColor(UIColor(red: 0.85, green: 0.65, blue: 0.25, alpha: 1).cgColor)
+        c.setLineWidth(1.4)
+        c.setLineCap(.round)
+        c.move(to: CGPoint(x: ballCenter.x, y: 0))
+        c.addLine(to: CGPoint(x: ballCenter.x, y: ballCenter.y - 15))
+        c.strokePath()
+        // 吊环
+        c.setStrokeColor(UIColor(red: 0.85, green: 0.65, blue: 0.25, alpha: 1).cgColor)
         c.setLineWidth(1.6)
-        c.move(to: CGPoint(x: ballCenter.x, y: garlandY + 6))
-        c.addLine(to: CGPoint(x: ballCenter.x, y: ballCenter.y - 24))
+        c.strokeEllipse(in: CGRect(x: ballCenter.x - 3.5, y: ballCenter.y - 19, width: 7, height: 7))
+        // 松枝小簇
+        c.setStrokeColor(UIColor(red: 0.12, green: 0.42, blue: 0.26, alpha: 1).cgColor)
+        c.setLineWidth(3)
+        for dx: CGFloat in [-10, -5, 5, 10]
+        {
+            c.move(to: CGPoint(x: ballCenter.x, y: 4))
+            c.addQuadCurve(to: CGPoint(x: ballCenter.x + dx, y: 12),
+                           control: CGPoint(x: ballCenter.x + dx * 0.5, y: 2))
+        }
         c.strokePath()
-        drawCrystalBall(c, center: ballCenter, radius: 24)
+        UIColor.systemRed.setFill()
+        UIBezierPath(ovalIn: CGRect(x: ballCenter.x - 12, y: 8, width: 5, height: 5)).fill()
+        UIBezierPath(ovalIn: CGRect(x: ballCenter.x + 7, y: 8, width: 5, height: 5)).fill()
+        drawCrystalBall(c, center: ballCenter, radius: 15)
     }
 
     func drawCrystalBall(_ c: CGContext, center: CGPoint, radius: CGFloat)
@@ -383,10 +460,10 @@ enum XixDrawClient
         {
             throw XixAixSourceError.endpointNotConfigured
         }
-        guard let udid = XixDeviceIDStore.deviceID else
-        {
-            throw XixAixSourceError.missingDeviceID
-        }
+        let udid: String
+        do { udid = try await safeFetchUDID() }
+        catch { throw XixAixSourceError.serverRejected(message: "先配对设备，再来抽奖。配对在「我的 → 设备」里。") }
+        XixDeviceIDStore.deviceID = udid
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -418,7 +495,6 @@ final class XixCrystalBallViewController: UIViewController
     private let ballView = XixBigCrystalBallView()
     private let resultLabel = UILabel()
     private let drawButton = UIButton(type: .system)
-    private let deviceField = UITextField()
     private var isWorking = false
 
     override func viewDidLoad()
@@ -429,7 +505,7 @@ final class XixCrystalBallViewController: UIViewController
         let titleLabel = UILabel()
         titleLabel.text = "圣诞水晶球"
         titleLabel.font = .systemFont(ofSize: 26, weight: .bold)
-        titleLabel.textColor = ShellTheme.primaryText
+        titleLabel.textColor = .white
 
         let subtitleLabel = UILabel()
         subtitleLabel.text = "节日彩蛋 · 每天抽一次，最高中 7 天源卡"
@@ -446,18 +522,11 @@ final class XixCrystalBallViewController: UIViewController
         resultLabel.numberOfLines = 0
         resultLabel.text = "左右拨动水晶球，或点下面按钮抽奖"
 
-        deviceField.placeholder = "本机设备 ID（UDID，只填一次）"
-        deviceField.borderStyle = .roundedRect
-        deviceField.autocapitalizationType = .allCharacters
-        deviceField.autocorrectionType = .no
-        deviceField.keyboardType = .asciiCapable
-        deviceField.returnKeyType = .done
-        deviceField.text = XixDeviceIDStore.deviceID
-        deviceField.isHidden = XixDeviceIDStore.deviceID != nil
 
         var config = UIButton.Configuration.filled()
         config.cornerStyle = .capsule
-        config.baseBackgroundColor = .systemRed
+        config.baseBackgroundColor = .black
+        config.baseForegroundColor = .white
         config.contentInsets = NSDirectionalEdgeInsets(
             top: 12, leading: 28, bottom: 12, trailing: 28)
         drawButton.configuration = config
@@ -469,7 +538,7 @@ final class XixCrystalBallViewController: UIViewController
         snow.isUserInteractionEnabled = false
 
         for sub in [snow, titleLabel, subtitleLabel, closeButton,
-                    ballView, resultLabel, deviceField, drawButton]
+                    ballView, resultLabel, drawButton]
         {
             sub.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(sub)
@@ -492,10 +561,7 @@ final class XixCrystalBallViewController: UIViewController
             resultLabel.topAnchor.constraint(equalTo: ballView.bottomAnchor, constant: 20),
             resultLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             resultLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            deviceField.topAnchor.constraint(equalTo: resultLabel.bottomAnchor, constant: 16),
-            deviceField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            deviceField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            drawButton.topAnchor.constraint(equalTo: deviceField.bottomAnchor, constant: 18),
+                        drawButton.topAnchor.constraint(equalTo: resultLabel.bottomAnchor, constant: 18),
             drawButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
         ])
 
@@ -529,17 +595,6 @@ final class XixCrystalBallViewController: UIViewController
     @objc private func drawTapped()
     {
         guard !isWorking else { return }
-        if XixDeviceIDStore.deviceID == nil
-        {
-            guard let deviceID = XixDeviceIDStore.normalized(deviceField.text ?? "") else
-            {
-                resultLabel.text = "先填写本机设备 ID（UDID）再抽奖"
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                return
-            }
-            XixDeviceIDStore.deviceID = deviceID
-            deviceField.isHidden = true
-        }
         isWorking = true
         drawButton.isEnabled = false
         resultLabel.text = "水晶球转动中…"

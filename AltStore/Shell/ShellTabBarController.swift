@@ -70,6 +70,7 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
             image: UIImage(systemName: "person.crop.circle.fill"),
             tag: 3)
         viewControllers = [sourcesNavigationController, appsNavigationController, spaceNavigationController, profileNavigationController]
+        selectedIndex = 1 // Xix: 打开落在应用页
 
         tabBar.tintColor = ShellTheme.accentColor
         // 系统液态玻璃：用标准 UITabBar 默认材质（iOS 26+ 自动 Liquid Glass，
