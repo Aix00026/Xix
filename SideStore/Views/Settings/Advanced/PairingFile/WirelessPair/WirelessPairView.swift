@@ -188,22 +188,17 @@ struct WirelessPairView: View {
                 }
             }
         }
-        .alert("Enter Pairing PIN", isPresented: $viewModel.isPinPromptPresented) {
-            TextField("6-digit PIN", text: $viewModel.enteredPin)
+        .alert("输入配对码", isPresented: $viewModel.isPinPromptPresented) {
+            TextField("6 位配对码", text: $viewModel.enteredPin)
                 .keyboardType(.numberPad)
-            SwiftUI.Button("Pair") {
+            SwiftUI.Button("配对") {
                 viewModel.submitEnteredPin()
             }
-            SwiftUI.Button("Cancel", role: .cancel) {
+            SwiftUI.Button("取消", role: .cancel) {
                 viewModel.cancelPinPrompt()
             }
         } message: {
-            Text("Enter the 6-digit code displayed on your Apple TV / device screen.")
-        }
-        .sheet(isPresented: $viewModel.isShareSheetPresented) {
-            if let fileURL = viewModel.shareSheetURL {
-                ActivityViewController(activityItems: [fileURL])
-            }
+            Text("输入另一台设备屏幕上显示的 6 位配对码。")
         }
     }
     
