@@ -273,11 +273,11 @@ struct AnisetteServersView: View {
                             ProgressView()
                                 .scaleEffect(1.2)
 
-                            Text("Fetching Anisette Servers...")
+                            Text("正在获取备用线路…")
                                 .font(.headline)
                                 .foregroundColor(.primary)
 
-                            Text("Reaching catalog source '\(viewModel.source)'...")
+                            Text("正在连接线路来源…")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                                 .multilineTextAlignment(.center)
@@ -311,7 +311,7 @@ struct AnisetteServersView: View {
                                 if viewModel.isLoading {
                                     HStack(spacing: 8) {
                                         ProgressView()
-                                        Text("Retrying...")
+                                        Text("正在重试…")
                                     }
                                     .font(.subheadline.weight(.medium))
                                 } else {
@@ -346,7 +346,7 @@ struct AnisetteServersView: View {
                                             .foregroundColor(item.isHidden ? .secondary : .primary)
 
                                         if item.isHidden {
-                                            Text("Hidden")
+                                            Text("已隐藏")
                                                 .font(.caption2)
                                                 .foregroundColor(.secondary)
                                                 .padding(.horizontal, 6)
@@ -388,17 +388,17 @@ struct AnisetteServersView: View {
             } header: {
                 if viewModel.isOfflineMode {
                     HStack(spacing: 6) {
-                        Text("Available Servers (OFFLINE)")
+                        Text("可用线路（离线）")
                         Image(systemName: "wifi.slash")
                             .font(.subheadline)
                             .foregroundColor(.orange)
                     }
                 } else {
-                    Text("Available Servers")
+                    Text("可用线路")
                 }
             } footer: {
                 if !viewModel.items.isEmpty && viewModel.errorMessage == nil {
-                    Text("Drag to reorder server priority. Swipe left on a server to hide or unhide it.")
+                    Text("拖动调整线路优先级，左滑隐藏或取消隐藏。")
                 }
             }
 
@@ -406,7 +406,7 @@ struct AnisetteServersView: View {
             Section {
                 if viewModel.isOfflineMode {
                     HStack {
-                        Text("Catalog File")
+                        Text("线路文件")
                             .foregroundColor(.primary)
                         Spacer()
                         Text(viewModel.importedFileName ?? NSLocalizedString("Imported File", comment: ""))
@@ -447,7 +447,7 @@ struct AnisetteServersView: View {
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Server List URL")
+                        Text("线路列表地址")
                             .font(.caption)
                             .foregroundColor(.secondary)
 
@@ -511,7 +511,7 @@ struct AnisetteServersView: View {
                 }
                     } header: {
                         HStack {
-                            Text("Server Catalog Source")
+                            Text("线路来源")
                             Spacer()
                             if !viewModel.isOfflineMode {
                                 SwiftUI.Button(isEditingURL ? "Done" : "Edit") {
@@ -535,9 +535,9 @@ struct AnisetteServersView: View {
                         }
                     } footer: {
                         if viewModel.isOfflineMode {
-                            Text("Currently using imported file '\(viewModel.importedFileName ?? "custom.json")'. Press and hold row to export.")
+                            Text("正在使用导入的线路文件，长按可导出。")
                         } else {
-                            Text("URL of the JSON file containing registered Anisette servers. Press and hold row to export.")
+                            Text("包含备用线路的 JSON 文件地址，长按可导出。")
                         }
                     }
 
@@ -550,9 +550,9 @@ struct AnisetteServersView: View {
                             Label("Enable Auto Rotation", systemImage: "arrow.triangle.2.circlepath")
                         }
                     } header: {
-                        Text("Customization")
+                        Text("自定义")
                     } footer: {
-                        Text("Control if SideStore automatically rotates/retries servers upon failure.")
+                        Text("登录失败时是否自动换线路重试。")
                     }
 
                     // Bottom spacing section
@@ -572,7 +572,7 @@ struct AnisetteServersView: View {
                 .refreshable {
                     await viewModel.fetchServers(forceRemote: true)
                 }
-        .navigationTitle("Anisette Servers")
+        .navigationTitle("备用线路")
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if viewModel.isOfflineMode {
@@ -670,7 +670,7 @@ struct AnisetteServersView: View {
                     viewModel.showHiddenServers.toggle()
                 }
             }
-            SwiftUI.Button("Export Current") {
+            SwiftUI.Button("导出当前") {
                 Task {
                     if let url = await viewModel.exportCatalog(unmodified: false), let topVC = UIApplication.shared.topViewController() {
                         TVWebFileTransferManager.shared.startExport(fileURL: url, title: "Export Anisette Servers JSON", presentingVC: topVC)
@@ -678,7 +678,7 @@ struct AnisetteServersView: View {
                 }
             }
             if viewModel.isOfflineMode {
-                SwiftUI.Button("Export Original") {
+                SwiftUI.Button("导出原始") {
                     Task {
                         if let url = await viewModel.exportCatalog(unmodified: true), let topVC = UIApplication.shared.topViewController() {
                             TVWebFileTransferManager.shared.startExport(fileURL: url, title: "Export Anisette Servers JSON", presentingVC: topVC)
@@ -686,7 +686,7 @@ struct AnisetteServersView: View {
                     }
                 }
             }
-            SwiftUI.Button("Reset Catalog", role: .destructive) {
+            SwiftUI.Button("重置线路列表", role: .destructive) {
                 Task {
                     await viewModel.resetToOriginalState()
                 }
@@ -719,26 +719,26 @@ struct AnisetteServersView: View {
         }
         #endif
         .alert("Clear Imported File?", isPresented: $showingClearAlert) {
-            SwiftUI.Button("Clear", role: .destructive) {
+            SwiftUI.Button("清除", role: .destructive) {
                 Task {
                     await viewModel.clearImportedFile()
                 }
             }
-            SwiftUI.Button("Cancel", role: .cancel) {}
+            SwiftUI.Button("取消", role: .cancel) {}
         } message: {
-            Text("Are you sure you want to remove the imported catalog '\(viewModel.importedFileName ?? "custom.json")' and return to the default server URL?")
+            Text("确定移除导入的线路文件，恢复默认线路吗？")
         }
         .alert("Import Server Catalog?", isPresented: $showingImportAlert) {
-            SwiftUI.Button("Import") {
+            SwiftUI.Button("导入") {
                 if let data = pendingImportData, let name = pendingImportName {
                     Task {
                         await viewModel.importData(data, filename: name)
                     }
                 }
             }
-            SwiftUI.Button("Cancel", role: .cancel) {}
+            SwiftUI.Button("取消", role: .cancel) {}
         } message: {
-            Text("This will replace your current server catalog with the servers from '\(pendingImportName ?? "selected file")'. Do you want to proceed?")
+            Text("会用选中的文件替换当前线路列表，继续吗？")
         }
         .sheet(isPresented: $showingShareSheet) {
             if let fileURL = exportFileURL {

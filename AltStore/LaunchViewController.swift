@@ -163,9 +163,12 @@ final class LaunchViewController: UIViewController {
 
 
         didFinishLaunching = true
-        
-        splashViewModel.updateStatus(NSLocalizedString("Loading apps…", comment: ""))
-        await AppManager.shared.reconcileInstalledApps()
+
+        // Xix 开屏约 1 秒：对账/更新源放后台，不阻塞进主界面，
+        // 也不弹配对/登录（入口在「我的」）。
+        Task.detached {
+            await AppManager.shared.reconcileInstalledApps()
+        }
         splashViewModel.updateStatus(NSLocalizedString("Updating sources…", comment: ""))
         AppManager.shared.updateAllSources { result in
             guard case .failure(let error) = result else { return }
@@ -193,8 +196,10 @@ final class LaunchViewController: UIViewController {
         splashViewModel.updateStatus(NSLocalizedString("Almost there…", comment: ""))
 
         let elapsed = abs(startTime.timeIntervalSinceNow)
-        let remaining = elapsed >= 1 ? 0 : 1 - elapsed
-        try? await Task.sleep(nanoseconds: UInt64(remaining * 500_000_000))
+        let remaining = max(0, 0.95 - elapsed)
+        if remaining > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
 
         await self.presentAlternateDatabaseWarningIfNeeded()
 
