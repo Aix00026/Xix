@@ -34,7 +34,13 @@ struct ProfileManagementView: View {
     @State private var showAddOptions = false
     @State private var navigateToPortalProfiles = false
 
-    private var allowedImportTypes: [UTType] { [.data] }
+    /// 明确声明类型，只写 [.data] 时描述文件/zip 在选择器里会置灰。
+    private var allowedImportTypes: [UTType] {
+        var types: [UTType] = [.zip, .data, .item]
+        types += ["mobileprovision", "p12", "pfx", "txt"]
+            .compactMap { UTType(filenameExtension: $0) }
+        return types
+    }
 
     private var filteredProfiles: [ALTProvisioningProfile] {
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -51,10 +57,10 @@ struct ProfileManagementView: View {
     var body: some View {
         ZStack {
             List {
-                Section(header: Text("Overview")) {
+                Section(header: Text("总览")) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Total")
+                            Text("总数")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Text("\(viewModel.profiles.count)")
@@ -63,7 +69,7 @@ struct ProfileManagementView: View {
                         }
                         Spacer()
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Ready")
+                            Text("可签名")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Text("\(viewModel.readyCount)")
@@ -73,7 +79,7 @@ struct ProfileManagementView: View {
                         }
                         Spacer()
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Portal")
+                            Text("开发者账号")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Text("\(viewModel.portalCount)")
@@ -83,7 +89,7 @@ struct ProfileManagementView: View {
                         }
                         Spacer()
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Missing Cert")
+                            Text("缺证书")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                             Text("\(viewModel.profiles.count - viewModel.readyCount)")
@@ -96,8 +102,8 @@ struct ProfileManagementView: View {
                 }
 
                 Section(
-                    header: Text("Provisioning Profiles (\(filteredProfiles.count))"),
-                    footer: Text("Provisioning profiles dictate entitlements, device permissions, and expiration dates. Profiles sync automatically with your developer account.")
+                    header: Text("描述文件（\(filteredProfiles.count)）"),
+                    footer: Text("描述文件决定应用权限、可用设备和到期时间。付费证书的描述文件要和配对的 p12 一起导入才能签名。")
                 ) {
                     if filteredProfiles.isEmpty {
                         if viewModel.isLoading {
@@ -108,7 +114,7 @@ struct ProfileManagementView: View {
                             }
                             .padding(.vertical, 8)
                         } else {
-                            Text(searchText.isEmpty ? "No provisioning profiles installed. Tap '+' to import or pull to refresh." : "No matching provisioning profiles found.")
+                            Text(searchText.isEmpty ? "还没有描述文件。点右上角 + 导入，或下拉刷新。" : "没有找到符合的描述文件。")
                                 .foregroundColor(.secondary)
                                 .font(.subheadline)
                         }
@@ -122,7 +128,7 @@ struct ProfileManagementView: View {
                                 SwiftUI.Button(role: .destructive) {
                                     promptDelete(profile)
                                 } label: {
-                                    Label("Delete", systemImage: "trash")
+                                    Label("删除", systemImage: "trash")
                                 }
                                 if viewModel.canEditProfileOnPortal(profile) {
                                     SwiftUI.Button {
@@ -130,7 +136,7 @@ struct ProfileManagementView: View {
                                             profileToEditOnPortal = listed
                                         }
                                     } label: {
-                                        Label("Edit", systemImage: "pencil")
+                                        Label("编辑", systemImage: "pencil")
                                     }
                                     .tint(.blue)
                                 }
@@ -139,7 +145,7 @@ struct ProfileManagementView: View {
                                 SwiftUI.Button {
                                     shareProfile(profile)
                                 } label: {
-                                    Label("Share", systemImage: "square.and.arrow.up")
+                                    Label("分享", systemImage: "square.and.arrow.up")
                                 }
                                 .tint(.blue)
                             }
@@ -151,18 +157,18 @@ struct ProfileManagementView: View {
                                             profileToEditOnPortal = listed
                                         }
                                     } label: {
-                                        Label("Edit on Developer Portal", systemImage: "pencil")
+                                        Label("在开发者网站编辑", systemImage: "pencil")
                                     }
                                 }
                                 SwiftUI.Button {
                                     shareProfile(profile)
                                 } label: {
-                                    Label("Share Profile", systemImage: "square.and.arrow.up")
+                                    Label("分享描述文件", systemImage: "square.and.arrow.up")
                                 }
                                 SwiftUI.Button(role: .destructive) {
                                     promptDelete(profile)
                                 } label: {
-                                    Label("Delete Profile", systemImage: "trash")
+                                    Label("删除描述文件", systemImage: "trash")
                                 }
                             }
                         }
@@ -171,7 +177,7 @@ struct ProfileManagementView: View {
             }
             #if !os(tvOS)
             .listStyle(InsetGroupedListStyle())
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search Profiles")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索描述文件")
             #else
             .listStyle(GroupedListStyle())
             #endif
@@ -201,7 +207,7 @@ struct ProfileManagementView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("Add Provisioning Profile")
+                .accessibilityLabel("导入描述文件")
             }
         }
         .onAppear {
@@ -214,16 +220,16 @@ struct ProfileManagementView: View {
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: allowedImportTypes,
-            allowsMultipleSelection: false
+            allowsMultipleSelection: true
         ) { result in
             switch result {
             case .success(let urls):
-                guard let url = urls.first else { return }
-                guard url.startAccessingSecurityScopedResource() else { return }
-                defer { url.stopAccessingSecurityScopedResource() }
-                handleFileSelected(at: url)
-            case .failure(let error):
-                viewModel.showToast("Import canceled: \(error.localizedDescription)")
+                // 延迟一下等选择器完全消失，导入结果提示才不会被吞。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    for url in urls { handleFileSelected(at: url) }
+                }
+            case .failure:
+                viewModel.showToast("没选上文件，请重新选择")
             }
         }
         .sheet(isPresented: Binding<Bool>(
@@ -240,7 +246,7 @@ struct ProfileManagementView: View {
                 ProfilePortalDetailView(profile: listed, viewModel: devServicesViewModel, presentingViewController: presentingViewController)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            SwiftUI.Button("Done") {
+                            SwiftUI.Button("完成") {
                                 profileToEditOnPortal = nil
                                 viewModel.loadProfiles(isPullToRefresh: true)
                             }
@@ -252,27 +258,27 @@ struct ProfileManagementView: View {
             switch pending.analysis {
             case .signable(let certName, _):
                 return Alert(
-                    title: Text("Link Signing Certificate?"),
-                    message: Text("Found matching signing certificate '\(certName)' with private key in SideStore.\n\nWould you like to link and save this profile?"),
-                    primaryButton: .default(Text("Link & Save")) {
+                    title: Text("关联签名证书？"),
+                    message: Text("找到配对的签名证书「\(certName)」，关联后就能用它签名。"),
+                    primaryButton: .default(Text("关联并保存")) {
                         commitImport(pending.profile)
                     },
                     secondaryButton: .cancel()
                 )
             case .publicOnly(let certName, _):
                 return Alert(
-                    title: Text("Missing Private Key"),
-                    message: Text("Found certificate '\(certName)' in this profile, but no matching private key (.p12) was found in SideStore.\n\nContinuing means this profile will not be usable for signing apps until a matching signing certificate with private key is imported."),
-                    primaryButton: .destructive(Text("Import Anyway")) {
+                    title: Text("还差配对证书"),
+                    message: Text("找到配对的签名证书「\(certName)」，关联后就能用它签名。"),
+                    primaryButton: .destructive(Text("照样导入")) {
                         commitImport(pending.profile)
                     },
                     secondaryButton: .cancel()
                 )
             case .noMatch(let count):
                 return Alert(
-                    title: Text("No Matching Signing Certificate"),
-                    message: Text("This provisioning profile contains \(count) developer certificate(s), but none match any signing certificates in SideStore.\n\nContinuing means this profile will not be usable for signing apps until a matching signing certificate with private key is imported."),
-                    primaryButton: .destructive(Text("Import Anyway")) {
+                    title: Text("没有配对的签名证书"),
+                    message: Text("这个描述文件里有 \(count) 张开发者证书，但本机还没有配对的 p12。导入后暂时签不了名，补上 p12 即可。"),
+                    primaryButton: .destructive(Text("照样导入")) {
                         commitImport(pending.profile)
                     },
                     secondaryButton: .cancel()
@@ -281,9 +287,9 @@ struct ProfileManagementView: View {
         }
         .alert(isPresented: $showDeleteConfirmation) {
             Alert(
-                title: Text("Delete Local Profile?"),
-                message: Text("Are you sure you want to delete '\(profileToDelete?.name ?? "this profile")' from local storage? Any apps assigned to this profile will revert to default."),
-                primaryButton: .destructive(Text("Delete")) {
+                title: Text("删除本机描述文件？"),
+                message: Text("确定删除本机的「\(profileToDelete?.name ?? "这个描述文件")」吗？用它的应用会恢复默认。"),
+                primaryButton: .destructive(Text("删除")) {
                     if let target = profileToDelete {
                         Task {
                             await viewModel.deleteProfile(target, alsoDeleteFromPortal: false)
@@ -294,40 +300,40 @@ struct ProfileManagementView: View {
             )
         }
         .alert("Delete Portal Profile?", isPresented: $showPortalDeleteConfirmation) {
-            SwiftUI.Button("Delete from Portal & Locally", role: .destructive) {
+            SwiftUI.Button("网站和本机都删", role: .destructive) {
                 if let target = profileToDelete {
                     Task {
                         await viewModel.deleteProfile(target, alsoDeleteFromPortal: true)
                     }
                 }
             }
-            SwiftUI.Button("Delete Locally Only") {
+            SwiftUI.Button("只删本机") {
                 if let target = profileToDelete {
                     Task {
                         await viewModel.deleteProfile(target, alsoDeleteFromPortal: false)
                     }
                 }
             }
-            SwiftUI.Button("Cancel", role: .cancel) {}
+            SwiftUI.Button("取消", role: .cancel) {}
         } message: {
             Text("'\((profileToDelete?.name ?? "This profile"))' exists on the Apple Developer Portal. Do you want to delete it from Apple's servers as well, or only delete the local cache?")
         }
-        .alert("Error", isPresented: $viewModel.showErrorAlert) {
-            SwiftUI.Button("OK", role: .cancel) { viewModel.errorMessage = nil }
+        .alert("出错了", isPresented: $viewModel.showErrorAlert) {
+            SwiftUI.Button("知道了", role: .cancel) { viewModel.errorMessage = nil }
         } message: {
-            Text(viewModel.errorMessage ?? "An unknown error occurred.")
+            Text(viewModel.errorMessage ?? "出了点问题，请重试。")
         }
-        .confirmationDialog("Add Provisioning Profile", isPresented: $showAddOptions, titleVisibility: .visible) {
-            SwiftUI.Button("Import from Files") {
+        .confirmationDialog("导入描述文件", isPresented: $showAddOptions, titleVisibility: .visible) {
+            SwiftUI.Button("从文件导入") {
                 importProfileAction()
             }
-            SwiftUI.Button("Create on Developer Portal") {
+            SwiftUI.Button("在开发者网站创建") {
                 Task {
                     await devServicesViewModel.loadAll(presentingViewController: presentingViewController)
                 }
                 navigateToPortalProfiles = true
             }
-            SwiftUI.Button("Cancel", role: .cancel) {}
+            SwiftUI.Button("取消", role: .cancel) {}
         }
         .onChange(of: navigateToPortalProfiles) { isActive in
             if !isActive {
@@ -346,22 +352,58 @@ struct ProfileManagementView: View {
     }
 
     private func handleFileSelected(at url: URL) {
-        if url.pathExtension.lowercased() == "zip" {
+        let ext = url.pathExtension.lowercased()
+        if ext == "zip" {
             let files = CertificatesViewModel.expandCertificateZip(url)
-            if let profileFile = files.first(where: { $0.pathExtension.lowercased() == "mobileprovision" }) {
-                handleFileSelected(at: profileFile)
-            } else {
-                viewModel.showToast("zip 里没有描述文件")
+            let profileFiles = files.filter { $0.pathExtension.lowercased() == "mobileprovision" }
+            let certFiles = files.filter {
+                ["p12", "pfx", "pkcs12", "txt"].contains($0.pathExtension.lowercased())
+            }
+            if profileFiles.isEmpty && certFiles.isEmpty {
+                viewModel.showToast("zip 里没有描述文件或证书")
+                return
+            }
+            // zip 里的 p12 + 密码 txt 交给证书导入一起处理。
+            if !certFiles.isEmpty {
+                certificatesViewModel.startBulkImport(urls: certFiles)
+            }
+            var imported = 0
+            for file in profileFiles {
+                if importProfileFile(at: file) { imported += 1 }
+            }
+            if imported > 0 {
+                viewModel.loadProfiles(isPullToRefresh: false)
+                viewModel.showToast("已导入 \(imported) 个描述文件")
             }
             return
         }
+        if ["p12", "pfx", "pkcs12"].contains(ext) {
+            certificatesViewModel.startBulkImport(urls: [url])
+            viewModel.showToast("证书导入中，输完密码即可")
+            return
+        }
+        // 单个描述文件：直接导入，成功/失败都给中文提示。
+        if importProfileFile(at: url) {
+            viewModel.loadProfiles(isPullToRefresh: false)
+        }
+    }
+
+    @discardableResult
+    private func importProfileFile(at url: URL) -> Bool {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
             let data = try Data(contentsOf: url)
             let profile = try ALTProvisioningProfile(data: data)
-            let analysis = ProfileManager.shared.analyzeCertificates(for: profile)
-            self.pendingImport = PendingProfileImport(profile: profile, analysis: analysis)
+            _ = try ProfileManager.shared.importProfile(data: profile.data)
+            let ready = ProfileManager.shared.isProfileReadyToSign(profile)
+            viewModel.showToast(ready
+                ? "描述文件已导入：\(profile.name)，可以签名了"
+                : "描述文件已导入：\(profile.name)，还差配对的 p12 证书")
+            return true
         } catch {
-            viewModel.showToast("描述文件无效")
+            viewModel.showToast("描述文件导入失败，请确认文件没损坏")
+            return false
         }
     }
 
@@ -371,7 +413,7 @@ struct ProfileManagementView: View {
             viewModel.loadProfiles(isPullToRefresh: false)
             viewModel.showToast("已导入 \(profile.name)")
         } catch {
-            viewModel.showToast("Failed to import profile: \(error.localizedDescription)")
+            viewModel.showToast("描述文件导入失败，请确认文件没损坏")
         }
     }
 
@@ -390,8 +432,8 @@ struct ProfileManagementView: View {
         #else
         guard let topVC = presentingViewController ?? UIApplication.shared.topViewController() else { return }
         TVWebFileTransferManager.shared.startImport(
-            acceptedExtensions: ["mobileprovision"],
-            title: "Import Provisioning Profile",
+            acceptedExtensions: ["mobileprovision", "zip", "p12"],
+            title: "导入描述文件",
             presentingVC: topVC
         ) { fileURL in
             guard let fileURL = fileURL else { return }
@@ -451,7 +493,7 @@ private struct ProfileManagementRowView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "cloud.fill")
                             .font(.system(size: 8))
-                        Text("Portal")
+                        Text("开发者账号")
                             .fontWeight(.medium)
                     }
                     .font(.caption2)
@@ -464,7 +506,7 @@ private struct ProfileManagementRowView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "internaldrive")
                             .font(.system(size: 8))
-                        Text("Local")
+                        Text("本机")
                             .fontWeight(.medium)
                     }
                     .font(.caption2)
@@ -476,7 +518,7 @@ private struct ProfileManagementRowView: View {
                 }
 
                 if isExpired {
-                    Text("Expired")
+                    Text("已过期")
                         .font(.caption2)
                         .fontWeight(.medium)
                         .padding(.horizontal, 6)
@@ -485,7 +527,7 @@ private struct ProfileManagementRowView: View {
                         .foregroundColor(.red)
                         .cornerRadius(6)
                 } else if matchingCert != nil {
-                    Text("Ready")
+                    Text("可签名")
                         .font(.caption2)
                         .fontWeight(.medium)
                         .padding(.horizontal, 6)
@@ -494,7 +536,7 @@ private struct ProfileManagementRowView: View {
                         .foregroundColor(.green)
                         .cornerRadius(6)
                 } else {
-                    Text("No Key")
+                    Text("缺证书")
                         .font(.caption2)
                         .fontWeight(.medium)
                         .padding(.horizontal, 6)
@@ -503,7 +545,7 @@ private struct ProfileManagementRowView: View {
                         .foregroundColor(.orange)
                         .cornerRadius(6)
                 }
-                Text("Expires: \(formatDate(profile.expirationDate))")
+                Text("到期：\(formatDate(profile.expirationDate))")
                     .font(.caption)
                     .foregroundColor(isExpired ? .red : .secondary)
             }
@@ -523,7 +565,7 @@ private struct ProfileManagementRowView: View {
                     Image(systemName: "key.fill")
                         .font(.system(size: 9))
                         .foregroundColor(.secondary)
-                    Text("Signer: \(cert.name)")
+                    Text("签名证书：\(cert.name)")
                         .font(.system(size: 10))
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -535,7 +577,7 @@ private struct ProfileManagementRowView: View {
                     Image(systemName: "app.badge.checkmark")
                         .font(.system(size: 9))
                         .foregroundColor(.blue)
-                    Text("Assigned: \(assignedApps.joined(separator: ", "))")
+                    Text("已用于：\(assignedApps.joined(separator: "、"))")
                         .font(.system(size: 10))
                         .foregroundColor(.blue)
                         .lineLimit(1)
