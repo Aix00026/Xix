@@ -200,7 +200,7 @@ final class ProfileViewController: UIViewController
     static func rescheduleExpiryReminderIfNeeded()
     {
         let center = UNUserNotificationCenter.current()
-        let identifier = "openSSS.expiryReminder"
+        let identifier = "Xix.expiryReminder"
 
         guard ShellTheme.isExpiryReminderEnabled,
               let date = nextReminderDate() else {
@@ -214,7 +214,7 @@ final class ProfileViewController: UIViewController
 
             let content = UNMutableNotificationContent()
             content.title = "Xix"
-            content.body = NSLocalizedString("An app expires in 24 hours. Open openSSS to renew it.", comment: "")
+            content.body = NSLocalizedString("An app expires in 24 hours. Open Xix to renew it.", comment: "")
             content.sound = .default
 
             let components = Calendar.current.dateComponents(
@@ -403,7 +403,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             case .support:
                 cell.configure(
                     iconSystemName: "heart", iconTint: ShellTheme.supportRed,
-                    title: NSLocalizedString("Support openSSS", comment: ""))
+                    title: NSLocalizedString("Support Xix", comment: ""))
             case .none:
                 break
             }
@@ -416,7 +416,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
         case .about:
             cell.configure(
                 iconSystemName: "info.circle", iconTint: accent,
-                title: NSLocalizedString("About openSSS", comment: ""),
+                title: NSLocalizedString("About Xix", comment: ""),
                 value: appVersionText)
 
         case .none:
