@@ -20,6 +20,27 @@ private extension Color {
 
 struct PairingFileManagementView: View {
     @StateObject private var viewModel = PairingFileManagementViewModel()
+    /// Bumped on appear so the rows below re-read the real pairing files
+    /// on disk instead of showing whatever was true when first built.
+    @State private var refreshTick = 0
+
+    /// 无线配对 = Remote Pairing 配对文件真实存在；电脑配对 = Lockdown
+    /// 配对文件真实存在。没配过就是未配对，不写死。
+    private var wirelessPaired: Bool {
+        _ = refreshTick
+        return PairingFileManager.shared.hasPairingFile(for: .rppairing)
+    }
+    private var computerPaired: Bool {
+        _ = refreshTick
+        return PairingFileManager.shared.hasPairingFile(for: .lockdown)
+    }
+
+    @ViewBuilder
+    private func pairingStatusText(paired: Bool) -> some View {
+        Text(paired ? "已配对" : "未配对")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundColor(paired ? .green : Color.shellSecondaryText)
+    }
 
     var body: some View {
         ScrollView {
@@ -34,7 +55,7 @@ struct PairingFileManagementView: View {
             .padding(.bottom, 32)
         }
         .background(Color.shellBackground.ignoresSafeArea())
-        .navigationTitle("Pairing File Management")
+        .navigationTitle("设备")
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -45,11 +66,12 @@ struct PairingFileManagementView: View {
                 } label: {
                     Image(systemName: viewModel.isGlobalHideActive ? "eye.slash" : "eye")
                 }
-                .accessibilityLabel("Toggle Sensitive Information")
+                .accessibilityLabel("显示或隐藏敏感信息")
             }
         }
         .onAppear {
             viewModel.refresh()
+            refreshTick += 1
         }
         #if !os(tvOS)
         .fileImporter(
@@ -63,33 +85,33 @@ struct PairingFileManagementView: View {
             switch alert {
             case .deleteConfirmation(let proto):
                 return Alert(
-                    title: Text("Delete Pairing File?"),
-                    message: Text(LocalizedStringKey("Are you sure you want to delete this pairing file? This will remove the pairing credentials for **\(proto.rawValue)**.")),
-                    primaryButton: .destructive(Text("Delete")) {
+                    title: Text("删除配对文件？"),
+                    message: Text(proto == .rppairing ? "确定删除无线配对文件吗？删了要重新配对。" : "确定删除电脑配对文件吗？删了要重新导入。"),
+                    primaryButton: .destructive(Text("删除")) {
                         viewModel.deletePairingFile(for: proto)
                     },
                     secondaryButton: .cancel()
                 )
             case .resetConfirmation:
                 return Alert(
-                    title: Text("Reset Pairing Files?"),
-                    message: Text(LocalizedStringKey("This will delete all stored pairing files (both **Lockdown** and **Remote Pairing**). You will need to re-pair or re-import a pairing file and restart openSSS.")),
-                    primaryButton: .destructive(Text("Delete and Reset")) {
+                    title: Text("重置配对？"),
+                    message: Text("会删掉无线配对和电脑配对的全部凭据，之后要重新配对并重启 Xix。"),
+                    primaryButton: .destructive(Text("删除并重置")) {
                         viewModel.resetAllPairingFiles()
                     },
                     secondaryButton: .cancel()
                 )
             case .resetCompleted:
                 return Alert(
-                    title: Text("Pairing Files Reset"),
-                    message: Text("All pairing files have been reset. Please restart openSSS."),
-                    dismissButton: .default(Text("OK"))
+                    title: Text("已重置配对"),
+                    message: Text("配对文件已全部删除，请重启 Xix 后重新配对。"),
+                    dismissButton: .default(Text("知道了"))
                 )
             case .importError(let msg):
                 return Alert(
-                    title: Text("Import Error"),
-                    message: Text(LocalizedStringKey(msg)),
-                    dismissButton: .default(Text("OK"))
+                    title: Text("导入失败"),
+                    message: Text(msg),
+                    dismissButton: .default(Text("知道了"))
                 )
             }
         }
@@ -97,14 +119,14 @@ struct PairingFileManagementView: View {
 
     private var activeProtocolSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("ACTIVE PROTOCOL")
+            Text("当前配对方式")
                 .font(.shellSectionTitle)
                 .foregroundColor(Color.shellSecondaryText)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
                 HStack {
-                    Text("Active Protocol")
+                    Text("正在使用")
                         .font(.system(size: 16))
                         .foregroundColor(Color.shellPrimaryText)
 
@@ -132,7 +154,7 @@ struct PairingFileManagementView: View {
                     .padding(.horizontal, 16)
 
                 HStack {
-                    Text("Preferred Protocol")
+                    Text("优先使用")
                         .font(.system(size: 16))
                         .foregroundColor(Color.shellPrimaryText)
 
@@ -159,7 +181,7 @@ struct PairingFileManagementView: View {
                         SwiftUI.Button(role: .destructive) {
                             viewModel.clearPreferred()
                         } label: {
-                            Label("Clear Preferred Protocol", systemImage: "star.slash")
+                            Label("取消优先", systemImage: "star.slash")
                         }
                     }
                 }
@@ -473,7 +495,7 @@ struct PairingFileManagementView: View {
 
     private var pairingMethodsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("PAIRING METHODS")
+            Text("配对方式")
                 .font(.shellSectionTitle)
                 .foregroundColor(Color.shellSecondaryText)
                 .padding(.horizontal, 4)
@@ -488,9 +510,7 @@ struct PairingFileManagementView: View {
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(Color.shellPrimaryText)
                         Spacer()
-                        Text("已配对")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.green)
+                        pairingStatusText(paired: wirelessPaired)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Color.shellSecondaryText)
@@ -512,9 +532,7 @@ struct PairingFileManagementView: View {
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(Color.shellPrimaryText)
                         Spacer()
-                        Text("已配对")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.green)
+                        pairingStatusText(paired: computerPaired)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Color.shellSecondaryText)
@@ -531,7 +549,7 @@ struct PairingFileManagementView: View {
                         Image(systemName: "questionmark.circle")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundColor(Color.shellPrimaryText)
-                        Text("Pairing Tutorial")
+                        Text("配对教程")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(Color.shellPrimaryText)
                         Spacer()
@@ -556,12 +574,16 @@ struct PairingFileManagementView: View {
                 .foregroundColor(Color.shellSecondaryText)
                 .padding(.horizontal, 4)
             VStack(alignment: .leading, spacing: 10) {
-                Label("回环隧道已检测到", systemImage: "checkmark.circle.fill")
-                    .foregroundColor(.green)
-                Label("Wi-Fi 未连接", systemImage: "wifi.slash")
-                    .foregroundColor(Color.shellSecondaryText)
-                Label("蜂窝数据可用", systemImage: "antenna.radiowaves.left.and.right")
-                    .foregroundColor(.green)
+                // 全部按真实状态显示：配对文件在不在、回环开没开。
+                Label(wirelessPaired ? "无线配对已完成" : "无线配对未完成",
+                      systemImage: wirelessPaired ? "checkmark.circle.fill" : "xmark.circle")
+                    .foregroundColor(wirelessPaired ? .green : Color.shellSecondaryText)
+                Label(computerPaired ? "电脑配对已完成" : "电脑配对未完成",
+                      systemImage: computerPaired ? "checkmark.circle.fill" : "xmark.circle")
+                    .foregroundColor(computerPaired ? .green : Color.shellSecondaryText)
+                Label(ConnectionConfig.shared.useLocalVPN ? "回环隧道已开启" : "回环隧道未开启",
+                      systemImage: ConnectionConfig.shared.useLocalVPN ? "checkmark.circle.fill" : "xmark.circle")
+                    .foregroundColor(ConnectionConfig.shared.useLocalVPN ? .green : Color.shellSecondaryText)
                 Text("UDID：\(Keychain.shared.deviceUDID ?? "配对后显示")")
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundColor(Color.shellSecondaryText)
@@ -575,7 +597,7 @@ struct PairingFileManagementView: View {
 
     private var managementSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("MANAGEMENT")
+            Text("管理")
                 .font(.shellSectionTitle)
                 .foregroundColor(Color.shellSecondaryText)
                 .padding(.horizontal, 4)
@@ -588,7 +610,7 @@ struct PairingFileManagementView: View {
                         Image(systemName: "arrow.counterclockwise.circle")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundColor(.red)
-                        Text("Reset Pairing Files")
+                        Text("重置配对文件")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(.red)
                         Spacer()
@@ -600,7 +622,7 @@ struct PairingFileManagementView: View {
             .background(Color.settingsRowBackground)
             .cornerRadius(ShellSwiftUI.cardCornerRadius)
 
-            Text("Resetting pairing files removes stored Lockdown and Remote Pairing credentials. You will need to re-pair or re-import a pairing file and restart openSSS.")
+            Text("重置会删掉无线配对和电脑配对的凭据，之后要重新配对并重启 Xix。")
                 .font(.system(size: 12))
                 .foregroundColor(Color.shellSecondaryText)
                 .padding(.horizontal, 4)
