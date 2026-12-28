@@ -40,11 +40,11 @@ final class ScheduleExpirationWarningNotificationOperation: BaseStandaloneOperat
         }
 
         // P0-4: warnings are per-app, with the app name in the copy. For
-        // openSSS itself keep the localized display name ("openSSS") so
+        // openSSS itself keep the localized display name ("Xix") so
         // the copy reads exactly as before.
         if bundleIdentifier == StoreApp.altstoreAppID
         {
-            appName = NSLocalizedString("openSSS", comment: "")
+            appName = NSLocalizedString("Xix", comment: "")
         }
 
         let milestones: [(id: String, timeBeforeExp: TimeInterval, titleFormat: String, bodyFormat: String)] = [

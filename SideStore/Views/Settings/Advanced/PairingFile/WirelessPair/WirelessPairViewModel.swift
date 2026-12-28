@@ -154,7 +154,7 @@ final class WirelessPairViewModel: ObservableObject {
                 // this closure is retained by the singleton pairing service,
                 // so it outlives this view model — but the view model dies
                 // as soon as the user leaves this screen (e.g. to open
-                // Settings and tap "Pair with SideStore"), while the pairing
+                // Settings and tap "Pair with Xix"), while the pairing
                 // server keeps running. The code must reach the Dynamic
                 // Island even then, or the user is left staring at the
                 // system prompt with nowhere to read it.

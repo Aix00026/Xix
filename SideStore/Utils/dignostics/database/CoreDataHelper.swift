@@ -13,7 +13,7 @@ import System
 
 class CoreDataHelper{
     
-    private static let STORE_XCMODELD_NAME = "AltStore"
+    private static let STORE_XCMODELD_NAME = "Xix"
     // private static let COREDATA_BUNDLE_ID = "com.openssai.app.AltStoreCore"
     private static let COREDATA_BUNDLE_ID = "\(Bundle.Info.appbundleIdentifier).AltStoreCore"
     

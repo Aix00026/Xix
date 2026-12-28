@@ -49,12 +49,12 @@ extension AppSnapshot
         let longRefreshedDate = Calendar.current.date(byAdding: .day, value: -100, to: Date()) ?? Date()
         let longExpirationDate = Calendar.current.date(byAdding: .day, value: 365, to: longRefreshedDate) ?? Date()
         
-        let altstore = AppSnapshot(name: "AltStore",
+        let altstore = AppSnapshot(name: "Xix",
                                    bundleIdentifier: "com.rileytestut.AltStore",
                                    expirationDate: shortExpirationDate,
                                    refreshedDate: shortRefreshedDate,
                                    tintColor: .altPrimary,
-                                   icon: UIImage(named: "AltStore"))
+                                   icon: UIImage(named: "Xix"))
         
         let delta = AppSnapshot(name: "Delta",
                                 bundleIdentifier: "com.rileytestut.Delta",

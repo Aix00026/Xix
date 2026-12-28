@@ -17,7 +17,7 @@ public enum AppConstants {
     ]
 
     public enum Database {
-        public static let name           = "openSSS"
+        public static let name           = "Xix"
         public static let legacyName     = "SideStore"
         public static let fileName       = "\(name).sqlite"
         public static let legacyFileName = "\(legacyName).sqlite"

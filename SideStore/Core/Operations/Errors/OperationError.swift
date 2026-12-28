@@ -51,7 +51,7 @@ public enum OperationError: LocalizedError, CustomNSError, Sendable, Equatable {
         case .noInstalledApps:
             return "There are no active sideloaded apps to refresh."
         case .noSources:
-            return "There are no openSSS sources."
+            return "There are no Xix sources."
         case .notAuthenticated:
             return "You are not signed in."
         case .timedOut:
@@ -90,7 +90,7 @@ public enum OperationError: LocalizedError, CustomNSError, Sendable, Equatable {
         case .missingAppBundle(let reason):
             return "The app bundle could not be found: \(reason)"
         case .missingAppGroup(let name):
-            return "openSSS's shared app group “\(name)” could not be accessed."
+            return "Xix's shared app group “\(name)” could not be accessed."
         case .missingInfoPlist(let reason):
             return "The app's Info.plist could not be found: \(reason)"
         case .missingProvisioningProfile(let reason):
@@ -100,21 +100,21 @@ public enum OperationError: LocalizedError, CustomNSError, Sendable, Equatable {
         case .noConnection(let reason):
             return "Network Connection Error:\n\(reason)\n\nPlease connect to Wi-Fi before attempting further operations."
         case .noDevice(let reason):
-            return "openSSS is unable to reach the device endpoint:\n\(reason)\n\nPlease check Connection Settings on the Me tab."
+            return "Xix is unable to reach the device endpoint:\n\(reason)\n\nPlease check Connection Settings on the Me tab."
         case .noVPN(let reason):
             return "VPN Connection Error:\n\(reason)\n\nPlease make sure LocalDevVPN is connected and running properly."
         case .notReachable(let reason):
             return reason.isEmpty ? "Device is not reachable at the specified IP or Endpoint." : reason
         case .openAppFailed(let name):
-            return "openSSS was denied permission to launch \(name)."
+            return "Xix was denied permission to launch \(name)."
         case .pairingNotComplete(let reason):
-            return "Pairing Required: \(reason)\n\nWithout a valid pairing file, openSSS operations cannot connect to your device. Please pair your device or import a valid pairing file."
+            return "Pairing Required: \(reason)\n\nWithout a valid pairing file, Xix operations cannot connect to your device. Please pair your device or import a valid pairing file."
         case .pledgeInactive(let appName):
             return "Your pledge is no longer active. Please renew it to continue using \(appName) normally."
         case .SideJITIssue(let error):
             return "An error occurred while using SideJIT: \(error)"
         case .unknownUDID(let reason):
-            return "openSSS could not determine this device's UDID: \(reason)\n\nPlease replace your pairing using iloader or idevice_pair."
+            return "Xix could not determine this device's UDID: \(reason)\n\nPlease replace your pairing using iloader or idevice_pair."
         }
     }
 
@@ -134,7 +134,7 @@ public enum OperationError: LocalizedError, CustomNSError, Sendable, Equatable {
         case .noInstalledApps:
             return NSLocalizedString("There are no active sideloaded apps to refresh.", comment: "")
         case .noSources:
-            return NSLocalizedString("There are no openSSS sources.", comment: "")
+            return NSLocalizedString("There are no Xix sources.", comment: "")
         case .notAuthenticated:
             return NSLocalizedString("You are not signed in.", comment: "")
         case .timedOut:
@@ -172,7 +172,7 @@ public enum OperationError: LocalizedError, CustomNSError, Sendable, Equatable {
         case .missingAppBundle(let reason):
             return String(format: NSLocalizedString("The app bundle could not be found: %@", comment: ""), reason)
         case .missingAppGroup(let name):
-            return String(format: NSLocalizedString("openSSS's shared app group “%@” could not be accessed.", comment: ""), name)
+            return String(format: NSLocalizedString("Xix's shared app group “%@” could not be accessed.", comment: ""), name)
         case .missingInfoPlist(let reason):
             return String(format: NSLocalizedString("The app's Info.plist could not be found: %@", comment: ""), reason)
         case .missingProvisioningProfile(let reason):
@@ -182,19 +182,19 @@ public enum OperationError: LocalizedError, CustomNSError, Sendable, Equatable {
         case .noConnection(let reason):
             return String(format: NSLocalizedString("Network Connection Error:\n%@\n\nPlease connect to Wi-Fi before attempting further operations.", comment: ""), reason)
         case .noDevice(let reason):
-            return String(format: NSLocalizedString("openSSS is unable to reach the device endpoint:\n%@\n\nPlease check Connection Settings on the Me tab.", comment: ""), reason)
+            return String(format: NSLocalizedString("Xix is unable to reach the device endpoint:\n%@\n\nPlease check Connection Settings on the Me tab.", comment: ""), reason)
         case .notReachable(let reason):
             return reason.isEmpty ? NSLocalizedString("Device is not reachable at the specified IP or Endpoint.", comment: "") : reason
         case .openAppFailed(let name):
-            return String(format: NSLocalizedString("openSSS was denied permission to launch %@.", comment: ""), name)
+            return String(format: NSLocalizedString("Xix was denied permission to launch %@.", comment: ""), name)
         case .pairingNotComplete(let reason):
-            return String(format: NSLocalizedString("Pairing Required: %@\n\nWithout a valid pairing file, openSSS operations cannot connect to your device. Please pair your device or import a valid pairing file.", comment: ""), reason)
+            return String(format: NSLocalizedString("Pairing Required: %@\n\nWithout a valid pairing file, Xix operations cannot connect to your device. Please pair your device or import a valid pairing file.", comment: ""), reason)
         case .pledgeInactive(let appName):
             return String(format: NSLocalizedString("Your pledge is no longer active. Please renew it to continue using %@ normally.", comment: ""), appName)
         case .SideJITIssue(let error):
             return String(format: NSLocalizedString("An error occurred while using SideJIT: %@", comment: ""), error)
         case .unknownUDID(let reason):
-            return String(format: NSLocalizedString("openSSS could not determine this device's UDID: %@\n\nPlease replace your pairing using iloader or idevice_pair.", comment: ""), reason)
+            return String(format: NSLocalizedString("Xix could not determine this device's UDID: %@\n\nPlease replace your pairing using iloader or idevice_pair.", comment: ""), reason)
         }
     }
 

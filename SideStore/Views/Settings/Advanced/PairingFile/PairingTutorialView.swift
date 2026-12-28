@@ -96,7 +96,7 @@ struct PairingTutorialView: View {
 
     private var introSection: some View {
         section(title: "What Is Pairing?") {
-            Text("openSSS signs apps on your device, and iOS only allows that over a trusted pairing connection. Pair once, and installs and refreshes can reach your device without a computer.")
+            Text("Xix signs apps on your device, and iOS only allows that over a trusted pairing connection. Pair once, and installs and refreshes can reach your device without a computer.")
                 .font(.system(size: 16, weight: .regular))
                 .foregroundColor(Color(uiColor: ShellTheme.secondaryText))
         }
@@ -257,7 +257,7 @@ struct PairingTutorialView: View {
         isStartingConnection = true
         defer { isStartingConnection = false }
         guard let pairingString = PairingFileManager.shared.fetchPairingFile() else {
-            importStatus = NSLocalizedString("Pairing file imported. If installs still fail, restart openSSS and try again.", comment: "")
+            importStatus = NSLocalizedString("Pairing file imported. If installs still fail, restart Xix and try again.", comment: "")
             return
         }
         do {
@@ -265,7 +265,7 @@ struct PairingTutorialView: View {
             importStatus = NSLocalizedString("Paired successfully. You can install and refresh apps now.", comment: "")
         } catch {
             debugLog("[PairingTutorial] startMinimuxer after import failed: \(error)")
-            importStatus = NSLocalizedString("Pairing file imported. If installs still fail, restart openSSS and try again.", comment: "")
+            importStatus = NSLocalizedString("Pairing file imported. If installs still fail, restart Xix and try again.", comment: "")
         }
     }
 }

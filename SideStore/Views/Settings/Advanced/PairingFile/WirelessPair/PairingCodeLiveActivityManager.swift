@@ -70,7 +70,7 @@ final class PairingCodeLiveActivityManager {
     /// granted.
     func start(pinCode: String) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            lastStartFailure = NSLocalizedString("Live Activities are turned off for openSSS. Turn them on in Settings to see the pairing code in the Dynamic Island.", comment: "")
+            lastStartFailure = NSLocalizedString("Live Activities are turned off for Xix. Turn them on in Settings to see the pairing code in the Dynamic Island.", comment: "")
             debugLog("[PairingCodeLiveActivity] Live Activities are disabled; not starting")
             postPinNotification(pinCode: pinCode)
             return

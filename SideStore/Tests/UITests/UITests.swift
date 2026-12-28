@@ -17,7 +17,7 @@ final class UITests: XCTestCase {
     
     private static let searchBar = spotlight_app.textFields["SpotlightSearchField"]
 
-    private static let APP_NAME = "openSSS"
+    private static let APP_NAME = "Xix"
     
     func printAllMethods(of className: String) {
         guard let cls: AnyClass = objc_getClass(className) as? AnyClass else {
@@ -311,10 +311,10 @@ private extension UITests {
         
         // Data model for recommended sources. NOTE: This list order is required to be the same as that of "Add Source" Screen
         let recommendedSources: [(identifier: String, alertTitle: String, requiresSwipe: Bool)] = [
-            ("SideStore Team Picks\ncommunity-apps.sidestore.io/sidecommunity.json", "SideStore Team Picks", false),
+            ("Xix Team Picks\ncommunity-apps.sidestore.io/sidecommunity.json", "Xix Team Picks", false),
             ("Provenance EMU\nprovenance-emu.com/apps.json", "Provenance EMU", false),
             ("Countdown Respository\nneoarz.github.io/Countdown-App/Countdown.json", "Countdown Respository", false),
-            ("OatmealDome's AltStore Source\naltstore.oatmealdome.me", "OatmealDome's AltStore Source", true),
+            ("OatmealDome's Xix Source\naltstore.oatmealdome.me", "OatmealDome's Xix Source", true),
             ("UTM Repository\nVirtual machines for iOS", "UTM Repository", false),
             ("Flyinghead\nflyinghead.github.io/flycast-builds/altstore.json", "Flyinghead", false),
 //            ("PojavLauncher Repository\nalt.crystall1ne.dev", "PojavLauncher Repository", false),            // not a stable source, sometimes becomes unreachable, so disabled
@@ -381,11 +381,11 @@ private extension UITests {
             ("Laoalts\nalts.lao.sb", "Laoalts", false),
             ("Taurine\ntaurine.app/altstore/taurinestore.json", "Taurine", false),
             ("RandomSource\nrandomblock1.com/altstore/apps.json", "RandomSource", false),
-            ("Burrito's AltStore\nburritosoftware.github.io/altstore/channels/burritosource.json", "Burrito's AltStore", true),
-            ("Qn_'s AltStore Repo\nbit.ly/40Isul6", "Qn_'s AltStore Repo", false),
+            ("Burrito's AltStore\nburritosoftware.github.io/altstore/channels/burritosource.json", "Burrito's Xix", true),
+            ("Qn_'s Xix Repo\nbit.ly/40Isul6", "Qn_'s Xix Repo", false),
             ("WuXu's Library++\nThe Most Up-To-Date IPA Library on AltStore.", "WuXu's Library++", false),
             ("Quantum Source++\nContains tweaked apps, free streaming, cracked apps, and more.", "Quantum Source++", false),
-            ("AltStore Complete\nContains tweaked apps, free streaming, cracked apps, and more.", "AltStore Complete", false),
+            ("Xix Complete\nContains tweaked apps, free streaming, cracked apps, and more.", "Xix Complete", false),
             ("Quantum Source\nContains all of your favorite emulators, games, jailbreaks, utilities, and more.", "Quantum Source", false),
         ]
         
@@ -405,10 +405,10 @@ private extension UITests {
         
         // Data model for recommended sources. NOTE: This list order is required to be the same as that of "Add Source" Screen
         let recommendedSources: [(identifier: String, alertTitle: String, requiresSwipe: Bool)] = [
-            ("SideStore Team Picks\ncommunity-apps.sidestore.io/sidecommunity.json", "SideStore Team Picks", false),
+            ("Xix Team Picks\ncommunity-apps.sidestore.io/sidecommunity.json", "Xix Team Picks", false),
             ("Provenance EMU\nprovenance-emu.com/apps.json", "Provenance EMU", false),
             ("Countdown Respository\nneoarz.github.io/Countdown-App/Countdown.json", "Countdown Respository", false),
-            ("OatmealDome's AltStore Source\naltstore.oatmealdome.me", "OatmealDome's AltStore Source", false),
+            ("OatmealDome's Xix Source\naltstore.oatmealdome.me", "OatmealDome's Xix Source", false),
             ("UTM Repository\nVirtual machines for iOS", "UTM Repository", false),
         ]
         
@@ -461,8 +461,8 @@ private extension UITests {
             ("Laoalts\nalts.lao.sb", "Laoalts", false),
             ("Taurine\ntaurine.app/altstore/taurinestore.json", "Taurine", false),
             ("RandomSource\nrandomblock1.com/altstore/apps.json", "RandomSource", false),
-            ("Burrito's AltStore\nburritosoftware.github.io/altstore/channels/burritosource.json", "Burrito's AltStore", false),
-            ("Qn_'s AltStore Repo\nbit.ly/40Isul6", "Qn_'s AltStore Repo", false),
+            ("Burrito's AltStore\nburritosoftware.github.io/altstore/channels/burritosource.json", "Burrito's Xix", false),
+            ("Qn_'s Xix Repo\nbit.ly/40Isul6", "Qn_'s Xix Repo", false),
         ]
         
         let repeatCount = 3                                     // number of times to run the entire sequence

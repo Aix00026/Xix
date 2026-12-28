@@ -183,7 +183,7 @@ final class PipelineHandler: PipelineExecutionHandler,
             Task { @MainActor in
                 let alert = UIAlertController(
                     title: NSLocalizedString("Finish Refresh", comment: ""),
-                    message: NSLocalizedString("To finish refreshing, SideStore must be moved to the background. To do this, you can either go to the Home Screen manually or by hitting Continue. Please reopen SideStore after doing this.", comment: ""),
+                    message: NSLocalizedString("To finish refreshing, Xix must be moved to the background. To do this, you can either go to the Home Screen manually or by hitting Continue. Please reopen Xix after doing this.", comment: ""),
                     preferredStyle: .alert
                 )
                 alert.addAction(UIAlertAction(title: NSLocalizedString("Continue", comment: ""), style: .default, handler: { _ in
