@@ -133,11 +133,25 @@ final class AppsViewController: UIViewController
         super.viewDidLoad()
         view.backgroundColor = ShellTheme.background
 
-        navigationItem.title = "openSSS"
-        navigationItem.largeTitleDisplayMode = .always
+        navigationItem.title = "Xix"
+        navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
         navigationItem.rightBarButtonItem = UIBarButtonItem(customView: addButton)
 
+        let christmasHeader = XixChristmasHeaderView()
+        christmasHeader.translatesAutoresizingMaskIntoConstraints = false
+        christmasHeader.onCrystalBallTap = { [weak self] in
+            let ball = XixCrystalBallViewController()
+            ball.modalPresentationStyle = .pageSheet
+            if let sheet = ball.sheetPresentationController
+            {
+                sheet.detents = [.large()]
+                sheet.prefersGrabberVisible = true
+                sheet.preferredCornerRadius = 28
+            }
+            self?.present(ball, animated: true)
+        }
+        view.addSubview(christmasHeader)
         view.addSubview(segmentedTabsView)
         view.addSubview(tableView)
 
@@ -148,7 +162,12 @@ final class AppsViewController: UIViewController
         tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
 
         NSLayoutConstraint.activate([
-            segmentedTabsView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            christmasHeader.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            christmasHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            christmasHeader.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            christmasHeader.heightAnchor.constraint(equalToConstant: 92),
+
+            segmentedTabsView.topAnchor.constraint(equalTo: christmasHeader.bottomAnchor),
             segmentedTabsView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             segmentedTabsView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             segmentedTabsView.heightAnchor.constraint(equalToConstant: 52),
@@ -758,6 +777,43 @@ final class AppsViewController: UIViewController
     // device (pairing file + Apple ID sign-in), including the failure paths
     // (invalid .ipa, no pairing file, 3-app free-account limit).
     private func installPending(_ item: PendingIPA)
+    {
+        // Xix 一期：有就绪的付费描述文件时，先选签名身份
+        // （Apple ID / 付费证书），选择写入 XixPaidSigning，
+        // PipelineRunner 据此注入付费签名；无就绪描述文件时走原流程。
+        let readyProfiles = XixPaidSigning.readyProfiles()
+        guard !readyProfiles.isEmpty else
+        {
+            installPendingConfirmed(item)
+            return
+        }
+
+        let alert = UIAlertController(
+            title: "选择签名方式",
+            message: "付费证书为用户自备，描述文件须覆盖该应用的 Bundle ID。",
+            preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "Apple ID 签名", style: .default) { [weak self] _ in
+            XixPaidSigning.selectAppleID()
+            self?.installPendingConfirmed(item)
+        })
+        for profile in readyProfiles
+        {
+            alert.addAction(UIAlertAction(title: "付费证书：\(profile.name)", style: .default) { [weak self] _ in
+                XixPaidSigning.selectPaidProfile(profile)
+                self?.installPendingConfirmed(item)
+            })
+        }
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel))
+        if let popover = alert.popoverPresentationController
+        {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        present(alert, animated: true)
+    }
+
+    private func installPendingConfirmed(_ item: PendingIPA)
     {
         let ipaURL = PendingIPAStore.shared.ipaURL(for: item)
         InstallAppDialog.present(ipaURL: ipaURL, from: self) { [weak self] in

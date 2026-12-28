@@ -3,9 +3,9 @@
 //  ShellTabBarController.swift
 //  openSSS
 //
-//  The shell's root container: three navigation stacks (Apps / Location /
-//  Me) under a standard iOS tab bar, which stays visible on pushed screens
-//  too.
+//  The shell's root container: four navigation stacks (Sources / Apps /
+//  Space / Me, Xix 一期四页重组) under a standard iOS tab bar, which stays
+//  visible on pushed screens too. Virtual Location moved into the Me tab.
 //  Deep links are routed here: .ipa imports go to the Apps tab,
 //  add-source links present the Sources UI modally, error-log requests open
 //  the diagnostic log from the Me tab.
@@ -15,18 +15,26 @@
 
 import UIKit
 
-final class ShellTabBarController: UITabBarController
+final class ShellTabBarController: UITabBarController, UITabBarControllerDelegate
 {
     private let appsViewController = AppsViewController()
-    private let locationViewController = LocationSimulationViewController()
+    private let spaceViewController = SpacePlaceholderViewController()
     private let profileViewController = ProfileViewController()
+
+    /// 源页：复用底座 Sources storyboard 的 sourcesViewController，
+    /// 一期提升为一级页签（原为模态弹出）。
+    private lazy var sourcesNavigationController: UINavigationController = {
+        let storyboard = UIStoryboard(name: "Sources", bundle: nil)
+        let sourcesViewController = storyboard.instantiateViewController(withIdentifier: "sourcesViewController")
+        return makeNavigationController(rootViewController: sourcesViewController)
+    }()
 
     private lazy var appsNavigationController: UINavigationController = {
         makeNavigationController(rootViewController: appsViewController)
     }()
 
-    private lazy var locationNavigationController: UINavigationController = {
-        makeNavigationController(rootViewController: locationViewController)
+    private lazy var spaceNavigationController: UINavigationController = {
+        makeNavigationController(rootViewController: spaceViewController)
     }()
 
     private lazy var profileNavigationController: UINavigationController = {
@@ -45,21 +53,32 @@ final class ShellTabBarController: UITabBarController
         // SceneDelegate.scene(willConnectTo:); viewWillAppear below is the
         // safety net.
 
-        appsNavigationController.tabBarItem = UITabBarItem(
-            title: NSLocalizedString("Apps", comment: ""),
-            image: UIImage(systemName: "square.grid.2x2.fill"),
+        sourcesNavigationController.tabBarItem = UITabBarItem(
+            title: "源",
+            image: UIImage(systemName: "tray.full.fill"),
             tag: 0)
-        locationNavigationController.tabBarItem = UITabBarItem(
-            title: NSLocalizedString("Location", comment: ""),
-            image: UIImage(systemName: "location.fill"),
+        appsNavigationController.tabBarItem = UITabBarItem(
+            title: "应用",
+            image: UIImage(systemName: "square.grid.2x2.fill"),
             tag: 1)
-        profileNavigationController.tabBarItem = UITabBarItem(
-            title: NSLocalizedString("Me", comment: ""),
-            image: UIImage(systemName: "person.crop.circle.fill"),
+        spaceNavigationController.tabBarItem = UITabBarItem(
+            title: "空间",
+            image: UIImage(systemName: "shippingbox.fill"),
             tag: 2)
-        viewControllers = [appsNavigationController, locationNavigationController, profileNavigationController]
+        profileNavigationController.tabBarItem = UITabBarItem(
+            title: "我的",
+            image: UIImage(systemName: "person.crop.circle.fill"),
+            tag: 3)
+        viewControllers = [sourcesNavigationController, appsNavigationController, spaceNavigationController, profileNavigationController]
 
         tabBar.tintColor = ShellTheme.accentColor
+        // 系统液态玻璃：用标准 UITabBar 默认材质（iOS 26+ 自动 Liquid Glass，
+        // 低版本系统毛玻璃兜底），不自画假玻璃、不设不透明背景。
+        let tabAppearance = UITabBarAppearance()
+        tabAppearance.configureWithDefaultBackground()
+        tabBar.standardAppearance = tabAppearance
+        tabBar.scrollEdgeAppearance = tabAppearance
+        delegate = self
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(importAppDeepLink(_:)),
@@ -146,6 +165,12 @@ final class ShellTabBarController: UITabBarController
 
     // MARK: - Tab selection
 
+    func tabBarController(_ tabBarController: UITabBarController,
+                          didSelect viewController: UIViewController)
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
     private func selectTab(_ index: Int)
     {
         selectedIndex = index
@@ -153,8 +178,9 @@ final class ShellTabBarController: UITabBarController
 
     @objc private func applyTheme()
     {
+        sourcesNavigationController.navigationBar.tintColor = ShellTheme.accentColor
         appsNavigationController.navigationBar.tintColor = ShellTheme.accentColor
-        locationNavigationController.navigationBar.tintColor = ShellTheme.accentColor
+        spaceNavigationController.navigationBar.tintColor = ShellTheme.accentColor
         profileNavigationController.navigationBar.tintColor = ShellTheme.accentColor
         tabBar.tintColor = ShellTheme.accentColor
     }
@@ -169,7 +195,7 @@ final class ShellTabBarController: UITabBarController
 
     @objc private func importAppDeepLink(_ notification: Notification)
     {
-        selectTab(0)
+        selectTab(1)
         // AppsViewController observes the same notification and queues the file.
     }
 
@@ -178,39 +204,16 @@ final class ShellTabBarController: UITabBarController
         presentSources()
     }
 
-    /// Presents the Sources UI modally (the shell has no Sources tab).
-    /// Also the target of the launch sequence's "sources failed to load" toast.
+    /// Xix 一期：源已是一级页签，深链/提示跳转改为切到源页。
+    /// 方法名保留，LaunchViewController 的 toast 仍以此为 target。
     @objc func presentSources()
     {
-        guard presentedViewController == nil else { return }
-
-        let storyboard = UIStoryboard(name: "Sources", bundle: nil)
-        let sourcesViewController = storyboard.instantiateViewController(withIdentifier: "sourcesViewController")
-
-        let navigationController = UINavigationController(rootViewController: sourcesViewController)
-        let appearance = Self.makeNavigationBarAppearance()
-        navigationController.navigationBar.standardAppearance = appearance
-        navigationController.navigationBar.scrollEdgeAppearance = appearance
-        navigationController.navigationBar.compactAppearance = appearance
-        navigationController.navigationBar.prefersLargeTitles = true
-        navigationController.navigationBar.tintColor = ShellTheme.accentColor
-
-        sourcesViewController.navigationItem.leftBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .done,
-            target: self,
-            action: #selector(dismissPresentedSources))
-
-        present(navigationController, animated: true)
-    }
-
-    @objc private func dismissPresentedSources()
-    {
-        dismiss(animated: true)
+        selectTab(0)
     }
 
     @objc private func openErrorLog(_ notification: Notification)
     {
-        selectTab(2)
+        selectTab(3)
         DispatchQueue.main.async { [weak self] in
             self?.profileViewController.openDiagnosticLog()
         }

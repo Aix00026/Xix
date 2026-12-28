@@ -281,6 +281,10 @@ class InstallAppOperationContext: PipelineOperationContext
 
     var overrideSigningCertificate: ALTCertificate?
     var overrideProvisioningProfile: ALTProvisioningProfile?
+
+    /// Xix 一期付费证书签名：非 nil 时本次管线用描述文件团队签名，
+    /// 不要求 Apple ID 登录。由 PipelineRunner 按 XixPaidSigning 选择注入。
+    var xixPaidTeam: ALTTeam?
     let activeSigningCertificate: ALTCertificate?
 
     var targetSigningCertificate: ALTCertificate? {

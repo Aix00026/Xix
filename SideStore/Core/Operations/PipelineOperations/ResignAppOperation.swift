@@ -21,7 +21,7 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         
-        let team = try await AuthManager.shared.getAuthenticatedTeam()
+        let team = try await self.context.xixSigningTeam() // Xix: 付费模式用描述文件团队
         guard
             let appBundle = self.context.targetAppBundle,
             let profiles = self.context.provisioningProfiles,

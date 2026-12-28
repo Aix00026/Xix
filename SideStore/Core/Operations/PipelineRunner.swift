@@ -350,6 +350,22 @@ final class PipelineRunner: Sendable
             context.targetAppBundle = ALTApplication(fileURL: app.fileURL)
         }
         
+        // Xix 一期付费证书串联：用户在应用页/我的页选了付费描述文件且
+        // 覆盖目标 Bundle ID 时，注入 override 描述文件 + 配对证书 + 团队，
+        // FetchProvisioningProfilesOperation 走 override 分支，
+        // 其余 Operation 经 context.xixSigningTeam() 取团队，
+        // 无 Apple ID 登录也可签名（待真机验证）。
+        if let paidProfile = XixPaidSigning.selectedReadyProfile(matching: context.targetBundleIdentifier),
+           let paidCertificate = ProfileManager.shared.getMatchingCertificate(for: paidProfile)
+        {
+            context.overrideProvisioningProfile = paidProfile
+            context.overrideSigningCertificate = paidCertificate
+            context.xixPaidTeam = XixPaidSigning.team(for: paidProfile)
+            context.appendTeamID = false
+            ProfileManager.shared.assignProfile(uuid: paidProfile.uuid, for: context.targetBundleIdentifier)
+            debugLog("[PipelineRunner] Xix paid signing: profile '\(paidProfile.name)' for \(context.targetBundleIdentifier)")
+        }
+
         context.beginInstallationHandler = { (installedApp) in
             group.beginInstallationHandler?(installedApp)
         }

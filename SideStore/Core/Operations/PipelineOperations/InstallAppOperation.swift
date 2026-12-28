@@ -57,7 +57,7 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         let backgroundContext = self.context.dbBackgroundContext
         
         self.setProgress(10)
-        let authTeam = try await AuthManager.shared.getAuthenticatedTeam()
+        let authTeam = try await context.xixSigningTeam() // Xix: 付费模式用描述文件团队
         do {
             let installedApp = try await installApp(
                 in: backgroundContext,

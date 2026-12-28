@@ -43,9 +43,9 @@ final class ProfileViewController: UIViewController
         }
     }
 
-    private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate, anisette, connection }
+    private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate, paidCertificate, profiles, anisette, connection }
     private enum ReminderRow: Int, CaseIterable { case toggle, nextReminder }
-    private enum ManageRow: Int, CaseIterable { case appearance, storage }
+    private enum ManageRow: Int, CaseIterable { case aixSource, autoUpdate, appearance, storage, location }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
     private enum DiagnosticsRow: Int, CaseIterable { case log }
     private enum AboutRow: Int, CaseIterable { case about }
@@ -349,6 +349,18 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 cell.configure(
                     iconSystemName: "person.badge.key", iconTint: accent,
                     title: NSLocalizedString("Signing Certificate", comment: ""))
+            case .paidCertificate:
+                cell.configure(
+                    iconSystemName: "key.fill", iconTint: accent,
+                    title: "付费证书",
+                    value: XixPaidSigning.isPaidModeSelected
+                        ? (XixPaidSigning.selectedReadyProfile()?.name ?? "未就绪")
+                        : "Apple ID")
+            case .profiles:
+                cell.configure(
+                    iconSystemName: "doc.badge.gearshape", iconTint: accent,
+                    title: "描述文件",
+                    value: "\(XixPaidSigning.readyProfiles().count)/\(XixPaidSigning.allProfiles().count) 可签名")
             case .anisette:
                 cell.configure(
                     iconSystemName: "server.rack", iconTint: accent,
@@ -395,6 +407,20 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     iconSystemName: "externaldrive", iconTint: accent,
                     title: NSLocalizedString("Storage & Cleanup", comment: ""),
                     value: storageSizeText)
+            case .aixSource:
+                cell.configure(
+                    iconSystemName: "tray.full.fill", iconTint: accent,
+                    title: "Aix 软件源",
+                    value: XixAixSourceStore.displayText)
+            case .autoUpdate:
+                cell.configure(
+                    iconSystemName: "arrow.triangle.2.circlepath", iconTint: accent,
+                    title: "自动更新",
+                    value: XixAutoUpdateSettings.isEnabled ? "开" : "关")
+            case .location:
+                cell.configure(
+                    iconSystemName: "location.fill", iconTint: accent,
+                    title: NSLocalizedString("Virtual Location", comment: ""))
             case .none:
                 break
             }
@@ -455,6 +481,12 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 pushSwiftUIView(
                     CertificatesView(presentingViewController: self),
                     title: NSLocalizedString("Signing Certificate", comment: ""))
+            case .paidCertificate:
+                navigationController?.pushViewController(XixPaidSigningViewController(), animated: true)
+            case .profiles:
+                pushSwiftUIView(
+                    ProfileManagementView(presentingViewController: self),
+                    title: "描述文件")
             case .anisette:
                 navigationController?.pushViewController(AnisetteSettingsViewController(), animated: true)
             case .connection:
@@ -473,6 +505,12 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 navigationController?.pushViewController(ThemePickerViewController(), animated: true)
             case .storage:
                 navigationController?.pushViewController(StorageViewController(), animated: true)
+            case .aixSource:
+                navigationController?.pushViewController(XixAixSourceViewController(), animated: true)
+            case .autoUpdate:
+                navigationController?.pushViewController(XixAutoUpdateSettingsViewController(), animated: true)
+            case .location:
+                navigationController?.pushViewController(LocationSimulationViewController(), animated: true)
             case .none:
                 break
             }

@@ -28,7 +28,23 @@ final class VerifyCertificateOperation: BasePipelineOperation<InstallAppOperatio
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         self.setProgress(10)
-        
+
+        // Xix 一期付费证书：无 Apple ID 登录，不查开发者门户。
+        // 本地校验目标证书存在、描述文件就绪且未过期即可；
+        // 证书吊销状态无法离线确认，待真机验证时留意。
+        if self.context.isXixPaidSigning
+        {
+            guard let profile = self.context.overrideProvisioningProfile,
+                  self.context.targetSigningCertificate != nil,
+                  ProfileManager.shared.isProfileReadyToSign(profile)
+            else {
+                throw OperationError.invalidParameters("Xix paid signing: profile/certificate not ready.")
+            }
+            self.context.targetCertStatus = .valid(isCrossSigned: true)
+            self.setProgress(100)
+            return
+        }
+
         let team = try await AuthManager.shared.getAuthenticatedTeam()
         
         let bundleID = self.context.targetBundleIdentifier

@@ -1,0 +1,138 @@
+//
+//  XixPaidSigning.swift
+//  Xix 一期新增：付费证书签名身份（用户自备 p12 + .mobileprovision）
+//
+//  目标位置：SideStore/Core/Certificates/XixPaidSigning.swift
+//  （AltStore / SideStore / Shared 为同一 SideStore target 的文件系统同步组，
+//    放入该目录即自动纳入工程，无需改 project.pbxproj；例外集未逐项核实。）
+//
+//  串联方式（全部基于底座已有真实接口，未编造）：
+//    - 导入 p12：CertificatesView（我的 → Signing Certificate）→
+//      CertificatesViewModel 用 ALTCertificate(p12Data:password:) 解析，
+//      CertificateManager.shared.saveCertificate / setActiveCertificate 存钥匙串。
+//    - 导入描述文件：ProfileManagementView →
+//      ProfileManager.shared.importProfile(data:) 落盘，
+//      analyzeCertificates / getMatchingCertificate 做证书配对分析。
+//    - 就绪判定：ProfileManager.shared.isProfileReadyToSign(profile)
+//      （有匹配私钥证书且描述文件未过期）。
+//    - 签名管线：PipelineRunner 注入 context.overrideProvisioningProfile /
+//      overrideSigningCertificate 后，FetchProvisioningProfilesOperation 走
+//      override 分支（不取登录团队）；其余原先调用
+//      AuthManager.shared.getAuthenticatedTeam() 的 Operation 改走
+//      context.xixSigningTeam()，付费模式用描述文件的团队，
+//      从而无 Apple ID 登录也能走完签名闭环（待真机验证）。
+//
+//  红线：不卖/不共享证书，用户自备；本文件不保存密码/私钥，
+//  只在 UserDefaults 存所选描述文件的 UUID 与模式开关。
+//  状态：未编译、未真机验证。
+//
+
+import Foundation
+import SideSign
+
+enum XixPaidSigning
+{
+    private static let modeKey = "xix.signingModePaid"
+    private static let profileUUIDKey = "xix.paidProfileUUID"
+
+    /// 当前是否选了付费证书签名（false = Apple ID 签名，底座原流程）。
+    static var isPaidModeSelected: Bool
+    {
+        get { UserDefaults.standard.bool(forKey: modeKey) }
+        set { UserDefaults.standard.set(newValue, forKey: modeKey) }
+    }
+
+    static var selectedProfileUUID: UUID?
+    {
+        get {
+            guard let string = UserDefaults.standard.string(forKey: profileUUIDKey) else { return nil }
+            return UUID(uuidString: string)
+        }
+        set {
+            UserDefaults.standard.set(newValue?.uuidString, forKey: profileUUIDKey)
+        }
+    }
+
+    /// 选择 Apple ID 签名（清除付费选择）。
+    static func selectAppleID()
+    {
+        isPaidModeSelected = false
+        selectedProfileUUID = nil
+    }
+
+    /// 选择某个已导入的付费描述文件签名。
+    static func selectPaidProfile(_ profile: ALTProvisioningProfile)
+    {
+        isPaidModeSelected = true
+        selectedProfileUUID = profile.uuid
+    }
+
+    /// 全部已导入描述文件（ProfileManager 落盘目录）。
+    static func allProfiles() -> [ALTProvisioningProfile]
+    {
+        ProfileManager.shared.getAllLocalProfiles()
+    }
+
+    /// 可直接签名的描述文件：有匹配私钥证书且未过期。
+    static func readyProfiles() -> [ALTProvisioningProfile]
+    {
+        allProfiles().filter { ProfileManager.shared.isProfileReadyToSign($0) }
+    }
+
+    /// 当前选定且仍就绪的付费描述文件；未选/已删/过期/丢私钥时返回 nil，
+    /// 调用方应回退 Apple ID 流程或提示用户重新导入，不要假装能签。
+    static func selectedReadyProfile() -> ALTProvisioningProfile?
+    {
+        guard isPaidModeSelected, let uuid = selectedProfileUUID,
+              let profile = ProfileManager.shared.getProfile(uuid: uuid),
+              ProfileManager.shared.isProfileReadyToSign(profile)
+        else { return nil }
+        return profile
+    }
+
+    /// 描述文件 Bundle ID 是否覆盖目标应用（支持末尾通配，如 com.example.* 或 *）。
+    static func profile(_ profile: ALTProvisioningProfile, matches bundleIdentifier: String) -> Bool
+    {
+        let pattern = profile.bundleIdentifier
+        if pattern == "*" { return true }
+        if pattern.hasSuffix(".*") {
+            let prefix = String(pattern.dropLast(1)) // 保留末尾的 "."
+            return bundleIdentifier.hasPrefix(prefix)
+        }
+        return pattern == bundleIdentifier
+    }
+
+    /// 当前选定、就绪、且覆盖目标 Bundle ID 的付费描述文件。
+    /// 不覆盖时返回 nil，避免拿错描述文件签别的应用。
+    static func selectedReadyProfile(matching bundleIdentifier: String) -> ALTProvisioningProfile?
+    {
+        guard let profile = selectedReadyProfile(),
+              self.profile(profile, matches: bundleIdentifier)
+        else { return nil }
+        return profile
+    }
+
+    /// 描述文件对应的签名团队。type 取 .organization：
+    /// TeamType.allowedFeatures 对 individual / organization 同为付费集，
+    /// 对签名流程等价；真实团队类型描述文件里没有，未核实、待真机确认。
+    static func team(for profile: ALTProvisioningProfile) -> ALTTeam
+    {
+        ALTTeam(identifier: profile.teamIdentifier,
+                name: profile.teamName,
+                type: .organization)
+    }
+}
+
+extension InstallAppOperationContext
+{
+    /// 本次管线是否走付费证书签名（PipelineRunner 注入 xixPaidTeam 后为 true）。
+    var isXixPaidSigning: Bool { xixPaidTeam != nil }
+
+    /// 签名团队：付费模式用描述文件团队（无 Apple ID 登录闭环的关键），
+    /// 否则沿用底座登录团队（未登录时抛 OperationError.notAuthenticated）。
+    func xixSigningTeam() async throws -> ALTTeam
+    {
+        if let xixPaidTeam { return xixPaidTeam }
+        return try await AuthManager.shared.getAuthenticatedTeam()
+    }
+}

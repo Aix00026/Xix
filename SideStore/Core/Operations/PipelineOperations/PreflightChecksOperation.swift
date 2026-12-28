@@ -30,8 +30,9 @@ final class PreflightChecksOperation: BasePipelineOperation<StandaloneOperationC
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         self.setProgress(10)
 
-        let currentTeam = try await AuthManager.shared.getAuthenticatedTeam()
-        let currentTeamID = currentTeam.identifier
+        // Xix 一期：付费证书无登录签名时没有登录团队，teamID 置空，
+        // 下方 SideStore 自身 Bundle ID 检查按无团队分支走，不再抛未登录。
+        let currentTeamID = (try? await AuthManager.shared.getAuthenticatedTeam())?.identifier ?? ""
 
         let startProgress = self.progress.completedUnitCount
         let endProgress: Int64 = 90

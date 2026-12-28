@@ -177,7 +177,7 @@ COMMON_BUILD_SETTINGS = \
 	AD_HOC_CODE_SIGNING_ALLOWED=YES \
 	CODE_SIGNING_ALLOWED=NO \
 	DEVELOPMENT_TEAM=XYZ0123456 \
-	ORG_IDENTIFIER=com.openssai
+	ORG_IDENTIFIER=com.aix
 
 # Append MARKETING_VERSION if it’s not empty (coz otherwise the blank entry becomes override)
 ifneq ($(strip $(MARKETING_VERSION)),)
@@ -250,30 +250,30 @@ clean-build:
 	@xcodebuild clean -project AltStore.xcodeproj -scheme SideStore
 
 fakesign-apps:
-	ldid -SAltStore/Resources/ReleaseEntitlements.plist openSSS.xcarchive/Products/Applications/openSSS.app/openSSS
-	ldid -SAltWidget/Resources/ReleaseEntitlements.plist openSSS.xcarchive/Products/Applications/openSSS.app/PlugIns/AltWidgetExtension.appex/AltWidgetExtension
+	ldid -SAltStore/Resources/ReleaseEntitlements.plist openSSS.xcarchive/Products/Applications/Xix.app/Xix
+	ldid -SAltWidget/Resources/ReleaseEntitlements.plist openSSS.xcarchive/Products/Applications/Xix.app/PlugIns/AltWidgetExtension.appex/AltWidgetExtension
 
 fakesign-sidebackup:	
 	@echo ''
 	@echo "fake-signing sidebackup even though it will get resigned, only to retain its entitlements (appGroups)"
-	unzip -q -o openSSS.xcarchive/Products/Applications/openSSS.app/SideBackup.ipa -d openSSS.xcarchive/Products/Applications/openSSS.app/
-	ldid -SSideBackup/SideBackup.entitlements openSSS.xcarchive/Products/Applications/openSSS.app/Payload/SideBackup.app/SideBackup
-	pushd "openSSS.xcarchive/Products/Applications/openSSS.app/"  > /dev/null; \
+	unzip -q -o openSSS.xcarchive/Products/Applications/Xix.app/SideBackup.ipa -d openSSS.xcarchive/Products/Applications/Xix.app/
+	ldid -SSideBackup/SideBackup.entitlements openSSS.xcarchive/Products/Applications/Xix.app/Payload/SideBackup.app/SideBackup
+	pushd "openSSS.xcarchive/Products/Applications/Xix.app/"  > /dev/null; \
 	rm -f     SideBackup.ipa; \
 	zip -r SideBackup.ipa Payload; \
 	popd  > /dev/null
-	@rm -rf openSSS.xcarchive/Products/Applications/openSSS.app/Payload
+	@rm -rf openSSS.xcarchive/Products/Applications/Xix.app/Payload
 
 fakesign: fakesign-apps fakesign-sidebackup				
 
 
 ipa:
 	@echo ''
-	@echo "fake-signing openSSS"
-	mkdir -p Payload/openSSS.app
-	cp -R openSSS.xcarchive/Products/Applications/openSSS.app/ Payload/openSSS.app/
-	rm -f     openSSS.ipa
-	zip -r openSSS.ipa Payload
+	@echo "fake-signing Xix"
+	mkdir -p Payload/Xix.app
+	cp -R openSSS.xcarchive/Products/Applications/Xix.app/ Payload/Xix.app/
+	rm -f     Xix-1.0.ipa
+	zip -r Xix-1.0.ipa Payload
 	rm -rf Payload*/
 
 # Global Variables
