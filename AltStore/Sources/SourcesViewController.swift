@@ -69,7 +69,17 @@ final class SourcesViewController: UICollectionViewController
         self.collectionView.allowsSelectionDuringEditing = false
         
         let backgroundView = UIView(frame: .zero)
-        backgroundView.backgroundColor = .altBackground
+        backgroundView.backgroundColor = ShellTheme.background
+        view.backgroundColor = ShellTheme.background
+        collectionView.backgroundColor = ShellTheme.background
+        navigationController?.view.backgroundColor = ShellTheme.background
+        let navAppearance = UINavigationBarAppearance()
+        navAppearance.configureWithOpaqueBackground()
+        navAppearance.backgroundColor = ShellTheme.background
+        navAppearance.shadowColor = .clear
+        navigationItem.standardAppearance = navAppearance
+        navigationItem.scrollEdgeAppearance = navAppearance
+        navigationItem.compactAppearance = navAppearance
         self.collectionView.backgroundView = backgroundView
         
         self.placeholderView = PlaceholderView(frame: .zero)
