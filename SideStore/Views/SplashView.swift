@@ -5,6 +5,10 @@
 //  Created by Magesh K on 14/8/26.
 //  Copyright © 2026 SideStore. All rights reserved.
 //
+//  Xix 开屏：黑底 + Xix 定版图标（黑底白字戴圣诞帽，AppLogo 已换成
+//  定版图标图）+ Xix 字样，图标轻放大淡入，约 1 秒进主界面。
+//  不用底座 openSSS/SideStore 标志。
+//
 
 import SwiftUI
 
@@ -19,53 +23,45 @@ final class SplashViewModel: ObservableObject {
 
 struct SplashView: View {
     @ObservedObject var viewModel: SplashViewModel
-    @State private var isBreathing = false
+    @State private var appeared = false
 
     var body: some View {
         ZStack {
-            #if !os(tvOS)
-                Color(.systemBackground)
-                    .ignoresSafeArea()
-            #else
-                Color.black
-                    .ignoresSafeArea()
-            #endif
+            Color.black
+                .ignoresSafeArea()
 
-            VStack(spacing: 16) {
+            VStack(spacing: 18) {
                 Spacer()
 
-                // The app icon is not loadable by name (AppIcon.appiconset
-                // is not an image asset); "AppLogo" is the same artwork as
-                // an imageset, and "app.fill" is only a last resort.
+                // AppLogo.imageset 已换成 Xix 定版图标（与 AppIcon 同图）。
                 Image(uiImage: UIImage(named: "AppLogo") ?? UIImage(systemName: "app.fill")!)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 104, height: 104)
-                    .cornerRadius(24)
-                    .shadow(color: Color.black.opacity(0.15), radius: 10, x: 0, y: 5)
-                    .scaleEffect(isBreathing ? 1.05 : 1.0)
-                    .animation(
-                        .easeInOut(duration: 1.8).repeatForever(autoreverses: true),
-                        value: isBreathing
-                    )
-                    .onAppear {
-                        isBreathing = true
-                    }
+                    .frame(width: 116, height: 116)
+                    .cornerRadius(26)
+                    .scaleEffect(appeared ? 1.0 : 0.82)
+                    .opacity(appeared ? 1.0 : 0.0)
 
-                Text(Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String ?? "openSSS")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundColor(.primary)
+                Text("Xix")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundColor(.white)
+                    .opacity(appeared ? 1.0 : 0.0)
+                    .offset(y: appeared ? 0 : 8)
 
                 Spacer()
 
                 if !viewModel.status.isEmpty {
                     Text(viewModel.status)
-                        .font(.system(size: 14))
-                        .foregroundColor(.secondary)
-                        .transition(.opacity)
+                        .font(.system(size: 13))
+                        .foregroundColor(.white.opacity(0.55))
                 }
             }
             .padding(.bottom, 48)
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.55)) {
+                appeared = true
+            }
         }
     }
 }
