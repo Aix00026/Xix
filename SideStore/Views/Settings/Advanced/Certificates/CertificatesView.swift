@@ -15,7 +15,14 @@ struct CertificatesView: View {
     
     @StateObject private var viewModel = CertificatesViewModel()
     
-    private var allowedImportTypes: [UTType] { [.data] }
+    /// 明确声明可导入类型。只写 [.data] 时，p12 / 描述文件这类系统
+    /// 没注册扩展名的文件在文件选择器里会被置灰点不了。
+    private var allowedImportTypes: [UTType] {
+        var types: [UTType] = [.zip, .data, .item]
+        types += ["p12", "pfx", "pkcs12", "mobileprovision", "cer", "crt", "der", "pem", "txt"]
+            .compactMap { UTType(filenameExtension: $0) }
+        return types
+    }
     private var allowedKeyImportTypes: [UTType] {
         ["key", "pem", "der"].compactMap { UTType(filenameExtension: $0) }
     }
@@ -91,7 +98,7 @@ struct CertificatesView: View {
                     } label: {
                         Image(systemName: viewModel.isGlobalHideActive ? "eye.slash" : "eye")
                     }
-                    .accessibilityLabel("Toggle Hide Sensitive Information")
+                    .accessibilityLabel("显示或隐藏敏感信息")
                     
                     SwiftUI.Button {
                         showCreateSheet = true
@@ -129,19 +136,19 @@ struct CertificatesView: View {
                 isPresented: $showCreateSheet
             )
         }
-        .alert("Deactivate Certificate", isPresented: $showDeactivateConfirmation) {
-            SwiftUI.Button("Deactivate", role: .destructive) { viewModel.deactivateActiveCertificate() }
+        .alert("停用证书", isPresented: $showDeactivateConfirmation) {
+            SwiftUI.Button("停用", role: .destructive) { viewModel.deactivateActiveCertificate() }
             SwiftUI.Button("取消", role: .cancel) {}
         } message: {
-            Text("Are you sure you want to deactivate the active signing certificate locally?")
+            Text("确定在本机停用当前签名证书吗？")
         }
-        .alert("Delete Certificate", isPresented: $showDeleteConfirmation) {
-            SwiftUI.Button("Delete", role: .destructive) {
+        .alert("删除证书", isPresented: $showDeleteConfirmation) {
+            SwiftUI.Button("删除", role: .destructive) {
                 if let cert = certificateToDelete { viewModel.deleteCertificate(cert) }
             }
             SwiftUI.Button("取消", role: .cancel) {}
         } message: {
-            Text("Are you sure you want to delete this certificate locally? This will remove it from the cached local store.")
+            Text("确定删除本机这张证书吗？只删本机记录，不影响苹果服务器上的证书。")
         }
         .alert("输入证书密码", isPresented: $viewModel.showPasswordPromptForImport) {
             SecureField("密码", text: $viewModel.importPasswordInput)
@@ -150,7 +157,7 @@ struct CertificatesView: View {
         } message: {
             Text("输入密码解密证书文件。\n\n文件：\(viewModel.currentImportFilename)")
         }
-        .alert("Success", isPresented: $viewModel.showAlert) {
+        .alert("完成", isPresented: $viewModel.showAlert) {
             SwiftUI.Button("知道了", role: .cancel) { viewModel.alertMessage = nil }
         } message: {
             Text(viewModel.alertMessage ?? "")
@@ -193,20 +200,20 @@ struct CertificatesView: View {
                 }
             }
         }
-        .alert("Export Certificate Password", isPresented: $showExportPasswordPrompt) {
-            SecureField("Password", text: $exportPasswordInput)
-            SwiftUI.Button("Export") {
+        .alert("导出证书密码", isPresented: $showExportPasswordPrompt) {
+            SecureField("密码", text: $exportPasswordInput)
+            SwiftUI.Button("导出") {
                 if let cert = certificateToExport, let signable = viewModel.getSignableCertificate(for: cert.serialNumber) {
                     CertificateExporter.shareP12(signable, password: exportPasswordInput, onShare: { viewModel.shareURL = $0 }) { viewModel.errorMessage = $0 }
                 }
             }
             SwiftUI.Button("取消", role: .cancel) {}
         } message: {
-            Text("Set a password to encrypt the exported .p12 certificate file.")
+            Text("给导出的 p12 证书文件设一个密码。")
         }
-        .alert("Clear Private Key", isPresented: $showClearKeyConfirmation) {
+        .alert("清除私钥", isPresented: $showClearKeyConfirmation) {
             if let cert = certificateToClearKeyFor {
-                SwiftUI.Button("Clear Key", role: .destructive) {
+                SwiftUI.Button("清除", role: .destructive) {
                     viewModel.clearPrivateKey(for: cert)
                     certificateToClearKeyFor = nil
                 }
@@ -235,13 +242,12 @@ struct CertificatesView: View {
                         do {
                             viewModel.importPrivateKey(data: try Data(contentsOf: url), for: cert)
                         } catch {
-                            viewModel.errorMessage = "Failed to read private key: " + error.localizedDescription
+                            viewModel.errorMessage = "私钥文件读不了，请重新选择。"
                         }
                     }
                 }
             case .failure(let error):
-                let type = fileImportMode == .certificate ? "files" : "private key"
-                viewModel.errorMessage = "Failed to select \(type): " + error.localizedDescription
+                viewModel.errorMessage = "没选上文件，请重新选择。"
             }
         }
         #endif
@@ -343,7 +349,7 @@ struct CertificatesView: View {
                 let data = try Data(contentsOf: fileURL)
                 viewModel.importPrivateKey(data: data, for: cert)
             } catch {
-                viewModel.errorMessage = "Failed to read private key: " + error.localizedDescription
+                viewModel.errorMessage = "私钥文件读不了，请重新选择。"
             }
             certificateToAddKeyFor = nil
         }
@@ -357,8 +363,8 @@ struct CertificatesView: View {
         #else
         guard let topVC = presentingViewController ?? UIApplication.shared.topViewController() else { return }
         TVWebFileTransferManager.shared.startImport(
-            acceptedExtensions: ["p12", "der", "pem", "cer", "crt"],
-            title: "Import Certificates",
+            acceptedExtensions: ["zip", "p12", "pfx", "mobileprovision", "der", "pem", "cer", "crt", "txt"],
+            title: "导入证书",
             presentingVC: topVC
         ) { fileURL in
             guard let fileURL = fileURL else { return }
