@@ -345,15 +345,15 @@ final class XixChristmasHeaderView: UIView
         garland.addQuadCurve(to: CGPoint(x: rect.width/2 + 46, y: 2),
                              controlPoint: CGPoint(x: rect.width/2, y: 26))
         garland.stroke()
-        for (dx, dy) in [(-30.0, 10.0), (0.0, 16.0), (30.0, 10.0)] {
+        for (dx, dy) in [(-30, 10), (0, 16), (30, 10)] as [(CGFloat, CGFloat)] {
             UIColor.systemRed.setFill()
             UIBezierPath(ovalIn: CGRect(x: rect.width/2 + dx - 3, y: dy, width: 6, height: 6)).fill()
         }
         UIColor.white.setStroke()
         c.setLineWidth(1.3)
-        for dx in [-16.0, 16.0] {
-            let cx = rect.width/2 + dx; let cy = 13.0
-            for angle in [0.0, Double.pi/3, 2*Double.pi/3] {
+        for dx: CGFloat in [-16, 16] {
+            let cx = rect.width/2 + dx; let cy: CGFloat = 13
+            for angle in [0, CGFloat.pi/3, 2*CGFloat.pi/3] {
                 c.move(to: CGPoint(x: cx - cos(angle)*5, y: cy - sin(angle)*5))
                 c.addLine(to: CGPoint(x: cx + cos(angle)*5, y: cy + sin(angle)*5))
             }

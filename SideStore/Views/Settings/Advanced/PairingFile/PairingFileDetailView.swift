@@ -73,7 +73,7 @@ struct PairingFileDetailView: View {
         case .rppairing:
             return NSLocalizedString("Remote Pairing File", comment: "")
         case .lockdown:
-            return NSLocalizedString("Lockdown Pairing File", comment: "")
+            return "电脑配对文件"
         case .unknown:
             return NSLocalizedString("Pairing File", comment: "")
         }
@@ -142,7 +142,7 @@ struct PairingFileDetailView: View {
             VStack(spacing: 0) {
                 metadataRow(label: NSLocalizedString("File Name", comment: ""), value: fileName)
                 divider
-                metadataRow(label: NSLocalizedString("Protocol Type", comment: ""), value: mode == .rppairing ? NSLocalizedString("RPPairing (Tunnel)", comment: "") : NSLocalizedString("Lockdown", comment: ""))
+                metadataRow(label: NSLocalizedString("Protocol Type", comment: ""), value: mode == .rppairing ? NSLocalizedString("RPPairing (Tunnel)", comment: "") : "电脑配对")
                 divider
                 metadataRow(label: NSLocalizedString("Status", comment: ""), value: isInstalled ? NSLocalizedString("Installed", comment: "") : NSLocalizedString("Not Found", comment: ""), valueColor: isInstalled ? .green : .red)
                 if isInstalled {

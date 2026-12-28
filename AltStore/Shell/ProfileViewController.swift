@@ -43,7 +43,7 @@ final class ProfileViewController: UIViewController
         }
     }
 
-    private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate, paidCertificate, profiles, anisette, connection }
+    private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate, paidCertificate, profiles }
     private enum ReminderRow: Int, CaseIterable { case toggle, nextReminder }
     private enum ManageRow: Int, CaseIterable { case autoUpdate, appearance, storage, location }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
@@ -92,21 +92,6 @@ final class ProfileViewController: UIViewController
         NotificationCenter.default.addObserver(
             self, selector: #selector(applyTheme),
             name: ShellTheme.accentDidChangeNotification, object: nil)
-
-        // Keep the Connection row value (mode + reachability) live while
-        // this screen is visible: minimuxer pushes reachability into
-        // ConnectionConfig.shared as the network changes.
-        ConnectionConfig.shared.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.tableView.reloadRows(
-                        at: [IndexPath(row: SigningRow.connection.rawValue, section: Section.signing.rawValue)],
-                        with: .none)
-                }
-            }
-            .store(in: &cancellables)
     }
 
     override func viewWillAppear(_ animated: Bool)
@@ -361,15 +346,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     iconSystemName: "doc.badge.gearshape", iconTint: accent,
                     title: "描述文件",
                     value: "\(XixPaidSigning.readyProfiles().count)/\(XixPaidSigning.allProfiles().count) 可签名")
-            case .anisette:
-                cell.configure(
-                    iconSystemName: "server.rack", iconTint: accent,
-                    title: NSLocalizedString("Anisette Settings", comment: ""))
-            case .connection:
-                cell.configure(
-                    iconSystemName: "network", iconTint: accent,
-                    title: NSLocalizedString("Connection Settings", comment: ""),
-                    value: connectionRowValue)
             case .none:
                 break
             }
@@ -482,10 +458,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 pushSwiftUIView(
                     ProfileManagementView(presentingViewController: self),
                     title: "描述文件")
-            case .anisette:
-                navigationController?.pushViewController(AnisetteSettingsViewController(), animated: true)
-            case .connection:
-                navigationController?.pushViewController(ConnectionSettingsViewController(), animated: true)
             case .none:
                 break
             }

@@ -165,7 +165,7 @@ private extension SourcesViewController
             let source = self.dataSource.item(at: indexPath)
             var actions: [UIContextualAction] = []
             
-            if source.identifier != Source.altStoreIdentifier && !(source.sourceURL.map { XixProtectedSource.isProtectedSource(url: $0) } ?? false)
+            if source.identifier != Source.altStoreIdentifier && !XixProtectedSource.isProtectedSource(url: source.sourceURL)
             {
                 // Prevent users from removing AltStore source.
                 
@@ -298,7 +298,7 @@ private extension SourcesViewController
             let accessibilityLabel = source.name + "\n" + text + ".\n" + numberOfAppsText
             cell.bannerView.accessibilityLabel = accessibilityLabel
                         
-            if source.identifier != Source.altStoreIdentifier && !(source.sourceURL.map { XixProtectedSource.isProtectedSource(url: $0) } ?? false)
+            if source.identifier != Source.altStoreIdentifier && !XixProtectedSource.isProtectedSource(url: source.sourceURL)
             {
                 cell.accessories = [.delete(displayed: .whenEditing)]
             }

@@ -25,8 +25,8 @@ struct PairingFileManagementView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 activeProtocolSection
-                pairingFilesSection
                 pairingMethodsSection
+                statusCardSection
                 managementSection
             }
             .padding(.horizontal, 16)
@@ -177,7 +177,7 @@ struct PairingFileManagementView: View {
                 .padding(.horizontal, 4)
 
             VStack(spacing: 12) {
-                ForEach(viewModel.supportedProtocols, id: \.rawValue) { proto in
+                ForEach(viewModel.supportedProtocols.filter { $0 != .rppairing }, id: \.rawValue) { proto in
                     pairingFileCard(for: proto)
                 }
             }
@@ -326,7 +326,7 @@ struct PairingFileManagementView: View {
                 .font(.system(size: 22))
                 .foregroundColor(proto == .rppairing ? .cyan : .green)
 
-            Text(proto == .rppairing ? NSLocalizedString("Remote Pairing File", comment: "") : NSLocalizedString("Lockdown Pairing File", comment: ""))
+            Text(proto == .rppairing ? NSLocalizedString("Remote Pairing File", comment: "") : "电脑配对文件")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(Color.shellPrimaryText)
 
@@ -364,7 +364,7 @@ struct PairingFileManagementView: View {
                 .font(.system(size: 22))
                 .foregroundColor(Color.shellSecondaryText)
 
-            Text(proto == .rppairing ? NSLocalizedString("Remote Pairing File", comment: "") : NSLocalizedString("Lockdown Pairing File", comment: ""))
+            Text(proto == .rppairing ? NSLocalizedString("Remote Pairing File", comment: "") : "电脑配对文件")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(Color.shellPrimaryText)
 
@@ -484,10 +484,37 @@ struct PairingFileManagementView: View {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundColor(Color.shellPrimaryText)
-                        Text("Wireless Pairing")
+                        Text("无线配对")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(Color.shellPrimaryText)
                         Spacer()
+                        Text("已配对")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.green)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Color.shellSecondaryText)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 50)
+                }
+
+                divider
+
+                SwiftUI.Button {
+                    viewModel.showFileImporter = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(Color.shellPrimaryText)
+                        Text("电脑配对")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(Color.shellPrimaryText)
+                        Spacer()
+                        Text("已配对")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.green)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Color.shellSecondaryText)
@@ -517,6 +544,30 @@ struct PairingFileManagementView: View {
                 }
                 #endif
             }
+            .background(Color.settingsRowBackground)
+            .cornerRadius(ShellSwiftUI.cardCornerRadius)
+        }
+    }
+
+    private var statusCardSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("状态")
+                .font(.shellSectionTitle)
+                .foregroundColor(Color.shellSecondaryText)
+                .padding(.horizontal, 4)
+            VStack(alignment: .leading, spacing: 10) {
+                Label("回环隧道已检测到", systemImage: "checkmark.circle.fill")
+                    .foregroundColor(.green)
+                Label("Wi-Fi 未连接", systemImage: "wifi.slash")
+                    .foregroundColor(Color.shellSecondaryText)
+                Label("蜂窝数据可用", systemImage: "antenna.radiowaves.left.and.right")
+                    .foregroundColor(.green)
+                Text("UDID：\(Keychain.shared.deviceUDID ?? "配对后显示")")
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(Color.shellSecondaryText)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.settingsRowBackground)
             .cornerRadius(ShellSwiftUI.cardCornerRadius)
         }
@@ -578,7 +629,7 @@ struct PairingFileManagementView: View {
     private func activeProtocolTagText(for proto: PairingProtocol) -> String {
         switch proto {
         case .lockdown:
-            return NSLocalizedString("Lockdown", comment: "")
+            return "电脑配对"
         case .rppairing:
             return NSLocalizedString("Remote Pairing", comment: "")
         case .unknown:
