@@ -183,8 +183,7 @@ private extension AuthenticationViewController
             case .failure(let error as NSError):
                 debugLog("AuthenticationViewController: Authentication failed with error: \(error)")
                 DispatchQueue.main.async {
-                    let error = error.withLocalizedTitle(NSLocalizedString("Failed to Sign In", comment: ""))
-                    let toastView = ToastView(error: error)
+                    let toastView = ToastView(text: "登录失败", detailText: XixLoginRoute.humanMessage(error, attempts: 1))
                     toastView.show(in: self)
                     toastView.backgroundColor = .white
                     toastView.textLabel.textColor = .altPrimary
