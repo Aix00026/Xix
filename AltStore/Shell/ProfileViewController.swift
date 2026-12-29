@@ -193,7 +193,7 @@ final class ProfileViewController: UIViewController
                 guard let self else { return }
                 self.storageSizeText = text
                 self.tableView.reloadRows(
-                    at: [IndexPath(row: ManageRow.storage.rawValue, section: Section.manage.rawValue)],
+                    at: [IndexPath(row: ManageRow.allCases.firstIndex(of: .storage) ?? 0, section: Section.manage.rawValue)],
                     with: .none)
             }
         }
@@ -370,7 +370,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             }
 
         case .manage:
-            switch ManageRow(rawValue: indexPath.row)
+            switch ManageRow.allCases[indexPath.row]
             {
             case .appearance:
                 cell.configure(
@@ -458,7 +458,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             break // Toggle row handles itself; Next Reminder is info-only.
 
         case .manage:
-            switch ManageRow(rawValue: indexPath.row)
+            switch ManageRow.allCases[indexPath.row]
             {
             case .appearance:
                 navigationController?.pushViewController(ThemePickerViewController(), animated: true)
