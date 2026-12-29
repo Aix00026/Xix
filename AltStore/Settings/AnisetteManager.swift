@@ -143,7 +143,9 @@ enum XixLoginRoute
             }
         }
         let text = diagnosticText(error)
-        let codes = ["45063", "45061", "22410", "22441", "80045", "80046", "29004"]
+        // -20970：苹果在验证步拒绝（多为线路身份/风控），#117 真机
+        // 输密码后报此码却没换线路，因为不在名单里。必须重试换线路。
+        let codes = ["45063", "45061", "22410", "22441", "80045", "80046", "29004", "20970"]
         if codes.contains(where: { text.contains($0) }) { return true }
         if text.contains("anisette") || text.contains("no servers")
             || text.contains("allservers") || text.contains("not provisioned")
