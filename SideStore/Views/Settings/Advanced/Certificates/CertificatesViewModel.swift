@@ -208,11 +208,8 @@ class CertificatesViewModel: ObservableObject {
         let localCerts = self.loadLocalCertificates()
         let activeCert = self.activeLocalCert?.x509
         
-        var mergedLocal = localCerts
-        if let active = activeCert, !mergedLocal.contains(where: { $0.serialNumber == active.serialNumber }) {
-            mergedLocal.append(active)
-        }
-        self.certificates = mergedLocal
+        // 内置/活动证书不进列表，只显示用户自己导入的本地证书
+        self.certificates = localCerts
         
         Task { @MainActor in
             defer { self.isLoading = false; completion?() }
@@ -239,10 +236,6 @@ class CertificatesViewModel: ObservableObject {
                 }
                 for localCert in localCerts where !matchedRemoteSerials.contains(localCert.serialNumber) {
                     merged.append(localCert)
-                }
-                if let active = activeCert, !matchedRemoteSerials.contains(active.serialNumber),
-                   !localCerts.contains(where: { $0.serialNumber == active.serialNumber }) {
-                    merged.append(active)
                 }
                 self.certificates  = merged
                 self.remoteSerials = matchedRemoteSerials

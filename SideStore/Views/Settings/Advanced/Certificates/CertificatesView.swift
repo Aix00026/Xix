@@ -58,19 +58,6 @@ struct CertificatesView: View {
     var body: some View {
         ZStack {
             List {
-                Section {
-                    SwiftUI.Button {
-                        importCertificatesAction()
-                    } label: {
-                        Label("导入证书（zip / p12 / 描述文件）", systemImage: "square.and.arrow.down.fill")
-                            .font(.headline)
-                    }
-                }
-                ActiveCertSectionView(
-                    viewModel: viewModel,
-                    hasCopiedActiveSerial: $hasCopiedActiveSerial,
-                    onDeactivate: { showDeactivateConfirmation = true }
-                )
                 CertificatesListView(
                     viewModel: viewModel,
                     onRowTap:     { pushDetailView(for: $0) },
