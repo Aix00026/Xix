@@ -42,11 +42,8 @@ enum XixDeviceIDStore
     static func normalized(_ raw: String) -> String?
     {
         let id = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let allowed = CharacterSet(charactersIn: "0123456789ABCDEF-")
-        guard (25...40).contains(id.count),
-              id.unicodeScalars.allSatisfy({ allowed.contains($0) })
-        else { return nil }
-        return id
+        // 只认真 UDID：40 位十六进制，或 8-16 带横杠；证书号不算
+        return PairingFileManager.normalizedUDID(id)
     }
 }
 

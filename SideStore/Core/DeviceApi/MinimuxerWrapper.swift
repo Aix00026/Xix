@@ -406,15 +406,15 @@ func fetchUDID(forceLive: Bool = false) async throws -> String {
     return "00008030-001234567890ABCD"
     
     #else
-    if !forceLive, let cachedUDID = Keychain.shared.deviceUDID, !cachedUDID.isEmpty {
+    if !forceLive, let cachedUDID = PairingFileManager.normalizedUDID(Keychain.shared.deviceUDID) {
         debugLog("[openSSS] fetchUDID() returning cached UDID from Keychain: \(cachedUDID)")
         return cachedUDID
     }
     debugLog("[openSSS] fetchUDID() invoked (forceLive: \(forceLive))")
     return try await withRemotePairingRetry {
-        let udid = try await minimuxer.core.fetchUDID()
-        guard !udid.isEmpty else {
-            throw OperationError.unknownUDID(reason: "Minimuxer returned empty UDID.")
+        let raw = try await minimuxer.core.fetchUDID()
+        guard let udid = PairingFileManager.normalizedUDID(raw) else {
+            throw OperationError.unknownUDID(reason: "运行时返回的不是真 UDID，已丢弃")
         }
         Keychain.shared.deviceUDID = udid
         return udid

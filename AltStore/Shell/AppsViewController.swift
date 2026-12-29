@@ -161,19 +161,9 @@ final class AppsViewController: UIViewController
         }
         view.addSubview(christmasHeader)
 
-        let xixTitleLabel = UILabel()
-        xixTitleLabel.text = "Xix"
-        xixTitleLabel.font = .systemFont(ofSize: 42, weight: .black)
-        xixTitleLabel.textColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
-        xixTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        christmasHeader.addSubview(xixTitleLabel)
-        NSLayoutConstraint.activate([
-            xixTitleLabel.leadingAnchor.constraint(equalTo: christmasHeader.leadingAnchor, constant: 20),
-            xixTitleLabel.topAnchor.constraint(equalTo: christmasHeader.topAnchor, constant: 30),
-        ])
-
         view.addSubview(segmentedTabsView)
         view.addSubview(tableView)
+        view.bringSubviewToFront(christmasHeader) // 扭蛋伸到页签行上可点
 
         // The standard tab bar is accounted for by the safe area; only a
         // small breathing room below the last row is needed.
@@ -182,10 +172,11 @@ final class AppsViewController: UIViewController
         tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
 
         NSLayoutConstraint.activate([
-            christmasHeader.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            // 背景图贴屏幕最上面，不留顶部大空白（导航栏在本页透明）
+            christmasHeader.topAnchor.constraint(equalTo: view.topAnchor),
             christmasHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             christmasHeader.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            christmasHeader.heightAnchor.constraint(equalToConstant: 132),
+            christmasHeader.heightAnchor.constraint(equalTo: christmasHeader.widthAnchor, multiplier: 420.0 / 1040.0),
 
             segmentedTabsView.topAnchor.constraint(equalTo: christmasHeader.bottomAnchor),
             segmentedTabsView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -219,6 +210,13 @@ final class AppsViewController: UIViewController
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
+        // 头图贴顶：本页导航栏透明，只留系统液态玻璃加号
+        let transparent = UINavigationBarAppearance()
+        transparent.configureWithTransparentBackground()
+        transparent.shadowColor = .clear
+        navigationController?.navigationBar.standardAppearance = transparent
+        navigationController?.navigationBar.scrollEdgeAppearance = transparent
+        navigationController?.navigationBar.compactAppearance = transparent
         // Re-fetch: the first fetch may have run before the database finished
         // starting (first launch straight out of onboarding).
         try? fetchedResultsController.performFetch()
@@ -228,6 +226,15 @@ final class AppsViewController: UIViewController
         // (e.g. a background refresh) so the popup shows them on return.
         recomputeInFlight()
         syncProgressPopup()
+    }
+
+    override func viewWillDisappear(_ animated: Bool)
+    {
+        super.viewWillDisappear(animated)
+        let appearance = ShellTabBarController.makeNavigationBarAppearance()
+        navigationController?.navigationBar.standardAppearance = appearance
+        navigationController?.navigationBar.scrollEdgeAppearance = appearance
+        navigationController?.navigationBar.compactAppearance = appearance
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle

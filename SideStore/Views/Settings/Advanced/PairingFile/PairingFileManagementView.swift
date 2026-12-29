@@ -23,7 +23,7 @@ struct PairingFileManagementView: View {
     /// Bumped on appear so the rows below re-read the real pairing files
     /// on disk instead of showing whatever was true when first built.
     @State private var refreshTick = 0
-    @State private var deviceUDID: String? = Keychain.shared.deviceUDID
+    @State private var deviceUDID: String? = nil
     @State private var udidFetchFailed = false
     @State private var udidErrorText: String? = nil
 
@@ -204,16 +204,23 @@ struct PairingFileManagementView: View {
     /// 最后运行时向设备取（无线配对文件本身不带 UDID，#115 只读
     /// 钥匙串缓存所以一直写「配对后显示」）。
     private func loadDeviceUDID() {
-        if let cached = Keychain.shared.deviceUDID, !cached.isEmpty {
+        // 未配对不显示；缓存只认真 UDID 形态，旧版误存的证书号清掉
+        guard wirelessPaired || computerPaired else {
+            deviceUDID = nil
+            return
+        }
+        if let cached = PairingFileManager.normalizedUDID(Keychain.shared.deviceUDID) {
             deviceUDID = cached
             return
+        }
+        if Keychain.shared.deviceUDID != nil {
+            Keychain.shared.deviceUDID = nil
         }
         if let lockdown = PairingFileManager.shared.lockdownUDID() {
             deviceUDID = lockdown
             Keychain.shared.deviceUDID = lockdown
             return
         }
-        guard wirelessPaired || computerPaired else { return }
         Task { @MainActor in
             do {
                 deviceUDID = try await PairingFileManager.shared.resolveUDID()

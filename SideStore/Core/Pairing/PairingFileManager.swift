@@ -55,9 +55,9 @@ final class PairingFileManager: NSObject {
     func lockdownUDID() -> String? {
         guard let content = fetchPairingFile(for: .lockdown),
               let parsed = try? parse(content: content, preferred: .lockdown),
-              let lockdown = parsed as? LockdownPairingFile,
-              !lockdown.udid.isEmpty else { return nil }
-        return lockdown.udid
+              let lockdown = parsed as? LockdownPairingFile else { return nil }
+        // 只认真 UDID 形态，证书号/主机 UUID 不能冒充
+        return Self.normalizedUDID(lockdown.udid)
     }
 
     /// 只接受真 UDID 形态（40 位十六进制，或 8-16 位带横杠），
@@ -315,6 +315,9 @@ final class PairingFileManager: NSObject {
         if let cached = Self.normalizedUDID(Keychain.shared.deviceUDID) {
             return cached
         }
+        if Keychain.shared.deviceUDID != nil {
+            Keychain.shared.deviceUDID = nil // 旧版误存的证书号/UUID，清掉
+        }
         if let fromFile = pairingFileUDID() {
             cacheUDID(fromFile)
             return fromFile
@@ -345,9 +348,12 @@ final class PairingFileManager: NSObject {
                     group.cancelAll()
                     return first
                 }
-                Keychain.shared.deviceUDID = udid
-                XixDeviceIDStore.deviceID = udid
-                return udid
+                guard let valid = Self.normalizedUDID(udid) else {
+                    throw OperationError.unknownUDID(reason: "运行时返回的不是真 UDID，已丢弃")
+                }
+                Keychain.shared.deviceUDID = valid
+                XixDeviceIDStore.deviceID = valid
+                return valid
             } catch {
                 lastError = error
                 let ns = error as NSError
