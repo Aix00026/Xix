@@ -18,7 +18,7 @@ struct WirelessPairView: View {
     var body: some View {
         VStack(spacing: 24) {
             // Step 1 guide: Developer Mode must be on before pairing.
-            if !viewModel.isAdvertising {
+            if !viewModel.isAdvertising && !viewModel.isPaired {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Image(systemName: "1.circle.fill")
@@ -56,10 +56,15 @@ struct WirelessPairView: View {
                         Image(systemName: "2.circle.fill")
                             .font(.system(size: 20, weight: .semibold))
                             .foregroundColor(.accentColor)
-                        Text("第二步：点下面按钮开始配对")
+                        Text("第二步：输入配对码")
                             .font(.headline)
                     }
                     .padding(.top, 2)
+
+                    Text("点下面按钮开始配对，再打开「设置」点「与 Xix 配对」，输入这里显示的 6 位配对码。")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -78,7 +83,7 @@ struct WirelessPairView: View {
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: viewModel.isAdvertising ? [Color.accentColor.opacity(0.25), Color.clear] : [Color.gray.opacity(0.1), Color.clear],
+                                colors: viewModel.isPaired && !viewModel.isAdvertising ? [Color.green.opacity(0.25), Color.clear] : viewModel.isAdvertising ? [Color.accentColor.opacity(0.25), Color.clear] : [Color.gray.opacity(0.1), Color.clear],
                                 center: .center,
                                 startRadius: 20,
                                 endRadius: 110
@@ -110,7 +115,7 @@ struct WirelessPairView: View {
                     Circle()
                         .fill(
                             LinearGradient(
-                                gradient: Gradient(colors: viewModel.isAdvertising ? [Color.accentColor, Color.accentColor.opacity(0.8)] : [Color.gray, Color.gray.opacity(0.8)]),
+                                gradient: Gradient(colors: viewModel.isPaired && !viewModel.isAdvertising ? [Color.green, Color.green.opacity(0.8)] : viewModel.isAdvertising ? [Color.accentColor, Color.accentColor.opacity(0.8)] : [Color.gray, Color.gray.opacity(0.8)]),
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
@@ -121,7 +126,10 @@ struct WirelessPairView: View {
                         .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: breathing)
                     
                     Group {
-                        if viewModel.isAdvertising {
+                        if viewModel.isPaired && !viewModel.isAdvertising {
+                            Image(systemName: "checkmark")
+                                .transition(.scale.combined(with: .opacity))
+                        } else if viewModel.isAdvertising {
                             Image(systemName: "antenna.radiowaves.left.and.right")
                                 .transition(.scale.combined(with: .opacity))
                         } else {
@@ -168,6 +176,9 @@ struct WirelessPairView: View {
                     HStack {
                         if viewModel.isAdvertising {
                             Text("Stop Pairing Server")
+                                .transition(.scale.combined(with: .opacity))
+                        } else if viewModel.isPaired {
+                            Text("重新配对")
                                 .transition(.scale.combined(with: .opacity))
                         } else {
                             Text("Start Pairing Server")
@@ -254,7 +265,7 @@ struct WirelessPairView: View {
                 }
             }
         }
-        .alert("输入配对码", isPresented: $viewModel.isPinPromptPresented) {
+        .alert("第二步：输入配对码", isPresented: $viewModel.isPinPromptPresented) {
             TextField("6 位配对码", text: $viewModel.enteredPin)
                 .keyboardType(.numberPad)
             SwiftUI.Button("配对") {
@@ -291,11 +302,11 @@ struct WirelessPairPinDialog: View {
                     .padding(.top, 24)
                 
                 VStack(spacing: 6) {
-                    Text("Pairing Code")
+                    Text("第二步：输入配对码")
                         .font(.title2)
                         .fontWeight(.bold)
                     
-                    Text("Enter this 6-digit code on the connecting device to complete pairing.")
+                    Text("打开「设置」点「与 Xix 配对」，输入下面的 6 位配对码。")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)

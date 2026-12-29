@@ -79,6 +79,8 @@ final class WirelessPairViewModel: ObservableObject {
     @Published var liveActivityHint: String? = nil
     @Published var isAdvertising = false
     @Published var pairedDevice: MinimuxerPairedDevice? = nil
+    /// 真实无线配对文件在不在；完成配对后显示已配对。
+    @Published var isPaired = false
     @Published var errorMessage: String? = nil
     @Published var serviceID: String? = nil
     @Published var port: Int? = nil
@@ -133,6 +135,11 @@ final class WirelessPairViewModel: ObservableObject {
     
     init() {
         debugLog("[WirelessPairViewModel] init() initializing...")
+        isPaired = PairingFileManager.shared.hasPairingFile(for: .rppairing)
+        if isPaired {
+            statusText = "已配对"
+            subStatusText = "无线配对已完成，可以直接用了。需要换设备时点下面重新配对。"
+        }
         activeInterfaces = minimuxer.network.activeInterfaces
         
         // Setup closures once
@@ -539,8 +546,9 @@ final class WirelessPairViewModel: ObservableObject {
                     debugLog("[WirelessPairViewModel] startPairing() SUCCESS with device: name='\(device.name)', model='\(device.model)'")
                     self.pairedDevice = device
                     self.registerPairedFile(device)
+                    self.isPaired = true
                     // Xix: 配对成功直接保存到本机，不弹文件分享。
-                    self.statusText = "配对成功"
+                    self.statusText = "已配对"
                     self.subStatusText = "已和 \(device.name) 配对，配对文件已保存到本机，可以直接用了。"
                 case .failure(let error):
                     debugLog("[WirelessPairViewModel] startPairing() FAILURE: error='\(error.localizedDescription)'")
@@ -616,8 +624,9 @@ final class WirelessPairViewModel: ObservableObject {
                     debugLog("[WirelessPairViewModel] triggerPairing() SUCCESS with device: name='\(device.name)', model='\(device.model)'")
                     self.pairedDevice = device
                     self.registerPairedFile(device)
+                    self.isPaired = true
                     // Xix: 配对成功直接保存到本机，不弹文件分享。
-                    self.statusText = "配对成功"
+                    self.statusText = "已配对"
                     self.subStatusText = "已和 \(device.name) 配对，配对文件已保存到本机，可以直接用了。"
                 case .failure(let error):
                     debugLog("[WirelessPairViewModel] triggerPairing() FAILURE: error='\(error.localizedDescription)'")
