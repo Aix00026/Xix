@@ -398,6 +398,25 @@ enum XixDownloadRecordStore
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),
               let decoded = try? JSONDecoder().decode([XixDownloadRecord].self, from: data)
         else { return [] }
+        // 旧版已导入的记录也自动清掉（连同下载文件），不再留在下载中心。
+        let imported = decoded.filter { $0.imported == true }
+        if !imported.isEmpty
+        {
+            for record in imported
+            {
+                if let fileName = record.fileName
+                {
+                    try? FileManager.default.removeItem(
+                        at: downloadsDirectory.appendingPathComponent(fileName))
+                }
+            }
+            let kept = decoded.filter { $0.imported != true }
+            if let encoded = try? JSONEncoder().encode(kept)
+            {
+                UserDefaults.standard.set(encoded, forKey: defaultsKey)
+            }
+            return kept.sorted { $0.date > $1.date }
+        }
         return decoded.sorted { $0.date > $1.date }
     }
 
@@ -533,16 +552,8 @@ enum XixDownloadRecordStore
         save(all)
     }
 
-    static func markImported(bundleIdentifier: String)
-    {
-        var all = records()
-        guard let index = all.firstIndex(where: { $0.bundleIdentifier == bundleIdentifier })
-        else { return }
-        all[index].imported = true
-        save(all)
-    }
-
-    /// 把已下载 IPA 导入待安装列表。
+    /// 把已下载 IPA 导入待安装列表；导入成功后自动删掉下载记录
+    /// 和下载文件（待安装那边已复制一份，不受影响）。
     @MainActor
     static func importDownloaded(bundleIdentifier: String) async throws
     {
@@ -550,7 +561,7 @@ enum XixDownloadRecordStore
               let fileName = record.fileName else { throw PendingIPAError.invalidIPA }
         _ = try await PendingIPAStore.shared.add(
             from: downloadsDirectory.appendingPathComponent(fileName))
-        markImported(bundleIdentifier: bundleIdentifier)
+        deleteRecord(bundleIdentifier: bundleIdentifier)
     }
 }
 
