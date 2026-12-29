@@ -31,10 +31,11 @@ struct WirelessPairView: View {
     
     var body: some View {
         VStack(spacing: 24) {
-            // Developer Mode guide. This stays on screen until the user
-            // taps "已打开，继续" — it never advances by itself.
+            // First page: the whole flow written out as five numbered
+            // steps, centered. This page stays until the user taps
+            // "已打开，继续" — it never advances by itself.
             if stage == .developerMode {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .center, spacing: 14) {
                     HStack(spacing: 8) {
                         Image(systemName: "wrench.and.screwdriver.fill")
                             .font(.system(size: 18, weight: .semibold))
@@ -46,7 +47,30 @@ struct WirelessPairView: View {
                     Text("打开「设置 → 隐私与安全性 → 开发者模式」，打开开关，按提示重启手机，重启后点「打开」确认。已经打开的直接点下面「已打开，继续」。")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    // Five steps, numbered and centered as one block.
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array([
+                            "打开开发者模式",
+                            "点「开始配对」",
+                            "去设置点「与 Xix 配对」",
+                            "输入配对码",
+                            "配对完成"
+                        ].enumerated()), id: \.offset) { index, step in
+                            HStack(spacing: 10) {
+                                Text("\(index + 1)")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 24, height: 24)
+                                    .background(Circle().fill(Color.accentColor))
+                                Text(step)
+                                    .font(.subheadline.weight(.medium))
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
 
                     HStack(spacing: 10) {
                         #if !os(tvOS)
@@ -87,7 +111,7 @@ struct WirelessPairView: View {
                     }
                 }
                 .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
                 #if !os(tvOS)
                 .background(RoundedRectangle(cornerRadius: 20).fill(Color.shellCard))
                 #else
