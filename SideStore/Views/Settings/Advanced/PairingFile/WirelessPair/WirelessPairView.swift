@@ -9,62 +9,82 @@
 import SwiftUI
 
 struct WirelessPairView: View {
+    /// The page only moves forward when the user does the next thing:
+    /// tapping "已打开，继续" leaves the Developer Mode guide, tapping
+    /// "开始配对" starts advertising, and entering the code in Settings
+    /// (which completes pairing) lands on the paired state. Nothing
+    /// advances on a timer or just because a flag flipped in the background.
+    private enum Stage {
+        case developerMode
+        case pairing
+        case paired
+    }
+
     @StateObject private var viewModel = WirelessPairViewModel()
+    @State private var stage: Stage = .developerMode
     @State private var ripple = false
     @State private var breathing = false
+    @State private var rotating = false
+    @State private var repairing = false
     
     private let spring = Animation.spring(response: 0.35, dampingFraction: 0.68)
     
     var body: some View {
         VStack(spacing: 24) {
-            // Step 1 guide: Developer Mode must be on before pairing.
-            if !viewModel.isAdvertising && !viewModel.isPaired {
-                VStack(alignment: .leading, spacing: 10) {
+            // Developer Mode guide. This stays on screen until the user
+            // taps "已打开，继续" — it never advances by itself.
+            if stage == .developerMode {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
-                        Image(systemName: "1.circle.fill")
-                            .font(.system(size: 20, weight: .semibold))
+                        Image(systemName: "wrench.and.screwdriver.fill")
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundColor(.accentColor)
-                        Text("第一步：打开开发者模式")
+                        Text("先打开开发者模式")
                             .font(.headline)
                     }
 
-                    Text("打开「设置 → 隐私与安全性 → 开发者模式」，打开开关，按提示重启手机，重启后点「打开」确认。已经打开的直接跳到第二步。")
+                    Text("打开「设置 → 隐私与安全性 → 开发者模式」，打开开关，按提示重启手机，重启后点「打开」确认。已经打开的直接点下面「已打开，继续」。")
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    #if !os(tvOS)
-                    SwiftUI.Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
+                    HStack(spacing: 10) {
+                        #if !os(tvOS)
+                        SwiftUI.Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "gearshape.fill")
+                                Text("打开设置")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: 40)
+                            .background(Color.accentColor)
+                            .clipShape(Capsule())
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "gearshape.fill")
-                            Text("打开设置")
+                        #endif
+
+                        SwiftUI.Button {
+                            withAnimation(spring) {
+                                stage = .pairing
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("已打开，继续")
+                                Image(systemName: "arrow.right")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.primary)
+                            .padding(.horizontal, 16)
+                            .frame(height: 40)
+                            .background(Color.primary.opacity(0.08))
+                            .clipShape(Capsule())
                         }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .frame(height: 38)
-                        .background(Color.accentColor)
-                        .clipShape(Capsule())
                     }
-                    #endif
-
-                    HStack(spacing: 8) {
-                        Image(systemName: "2.circle.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundColor(.accentColor)
-                        Text("第二步：输入配对码")
-                            .font(.headline)
-                    }
-                    .padding(.top, 2)
-
-                    Text("点下面按钮开始配对，再打开「设置」点「与 Xix 配对」，输入这里显示的 6 位配对码。")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -77,81 +97,143 @@ struct WirelessPairView: View {
                 .padding(.top, 16)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            // Pulsing Status Orb
+            // Status orb: layered glow, rotating light ring, orbiting
+            // sparks and radar ripples while advertising.
                 ZStack {
-                    // Outer breathing glow
+                    // Soft breathing glow behind everything
                     Circle()
                         .fill(
                             RadialGradient(
-                                colors: viewModel.isPaired && !viewModel.isAdvertising ? [Color.green.opacity(0.25), Color.clear] : viewModel.isAdvertising ? [Color.accentColor.opacity(0.25), Color.clear] : [Color.gray.opacity(0.1), Color.clear],
+                                colors: [orbColor.opacity(viewModel.isAdvertising ? 0.38 : 0.20), orbColor.opacity(0.10), Color.clear],
                                 center: .center,
-                                startRadius: 20,
-                                endRadius: 110
+                                startRadius: 10,
+                                endRadius: 130
                             )
                         )
-                        .frame(width: 240, height: 240)
-                        .scaleEffect(breathing && viewModel.isAdvertising ? 1.15 : 1.0)
-                        .opacity(viewModel.isAdvertising ? 1.0 : 0.5)
-                        .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: breathing)
+                        .frame(width: 270, height: 270)
+                        .scaleEffect(breathing ? 1.12 : 0.96)
+                        .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: breathing)
 
-                    // Radar ripple rings expanding outward while advertising
+                    // Slow dashed halo turning the other way
+                    Circle()
+                        .stroke(
+                            orbColor.opacity(0.28),
+                            style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 11])
+                        )
+                        .frame(width: 196, height: 196)
+                        .rotationEffect(.degrees(rotating ? -360 : 0))
+                        .animation(.linear(duration: 26).repeatForever(autoreverses: false), value: rotating)
+
+                    // Radar ripples expanding outward while advertising
                     if viewModel.isAdvertising {
-                        ForEach(0..<3, id: \.self) { index in
+                        ForEach(0..<4, id: \.self) { index in
                             Circle()
-                                .stroke(Color.accentColor.opacity(0.45), lineWidth: 2)
-                                .frame(width: 100, height: 100)
-                                .scaleEffect(ripple ? 2.2 : 0.9)
-                                .opacity(ripple ? 0.0 : 0.7)
+                                .stroke(
+                                    AngularGradient(
+                                        gradient: Gradient(colors: [Color.accentColor.opacity(0.65), Color.cyan.opacity(0.25), Color.accentColor.opacity(0.65)]),
+                                        center: .center
+                                    ),
+                                    lineWidth: 2.5 - Double(index) * 0.4
+                                )
+                                .frame(width: 108, height: 108)
+                                .scaleEffect(ripple ? 2.45 : 0.85)
+                                .opacity(ripple ? 0.0 : 0.75)
                                 .animation(
-                                    .easeOut(duration: 2.4)
+                                    .easeOut(duration: 2.8)
                                         .repeatForever(autoreverses: false)
-                                        .delay(Double(index) * 0.8),
+                                        .delay(Double(index) * 0.7),
                                     value: ripple
                                 )
                         }
                     }
 
-                    // Central Orb
+                    // Bright arc ring sweeping around the orb
                     Circle()
-                        .fill(
-                            LinearGradient(
-                                gradient: Gradient(colors: viewModel.isPaired && !viewModel.isAdvertising ? [Color.green, Color.green.opacity(0.8)] : viewModel.isAdvertising ? [Color.accentColor, Color.accentColor.opacity(0.8)] : [Color.gray, Color.gray.opacity(0.8)]),
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
+                        .trim(from: 0, to: 0.72)
+                        .stroke(
+                            AngularGradient(
+                                gradient: Gradient(colors: [Color.clear, orbColor.opacity(0.15), orbColor, Color.white.opacity(0.9)]),
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
                         )
-                        .frame(width: 90, height: 90)
-                        .scaleEffect(breathing && viewModel.isAdvertising ? 1.07 : 1.0)
-                        .shadow(color: viewModel.isAdvertising ? Color.accentColor.opacity(0.5) : Color.clear, radius: 15)
-                        .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: breathing)
-                    
+                        .frame(width: 148, height: 148)
+                        .rotationEffect(.degrees(rotating ? 360 : 0))
+                        .animation(.linear(duration: 5).repeatForever(autoreverses: false), value: rotating)
+                        .opacity(viewModel.isAdvertising || stage == .paired ? 1.0 : 0.55)
+
+                    // Orbiting sparks
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { index in
+                            Circle()
+                                .fill(index == 0 ? Color.white : orbColor)
+                                .frame(width: index == 0 ? 7 : 5, height: index == 0 ? 7 : 5)
+                                .shadow(color: orbColor.opacity(0.8), radius: 5)
+                                .offset(x: [0.0, 84.0, -84.0][index], y: [-97.0, 49.0, 49.0][index])
+                        }
+                    }
+                    .rotationEffect(.degrees(rotating ? 360 : 0))
+                    .animation(.linear(duration: 9).repeatForever(autoreverses: false), value: rotating)
+                    .opacity(viewModel.isAdvertising ? 1.0 : 0.45)
+
+                    // Central glass orb
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    gradient: Gradient(colors: [orbColor.opacity(0.75), orbColor, orbColor.opacity(0.85)]),
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [Color.white.opacity(0.45), Color.clear],
+                                    center: UnitPoint(x: 0.32, y: 0.24),
+                                    startRadius: 2,
+                                    endRadius: 62
+                                )
+                            )
+                        Ellipse()
+                            .fill(Color.white.opacity(0.28))
+                            .frame(width: 44, height: 22)
+                            .blur(radius: 7)
+                            .offset(x: -16, y: -30)
+                    }
+                    .frame(width: 96, height: 96)
+                    .scaleEffect(breathing && viewModel.isAdvertising ? 1.07 : 1.0)
+                    .shadow(color: orbColor.opacity(viewModel.isAdvertising ? 0.55 : 0.30), radius: 18, y: 6)
+                    .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: breathing)
+
                     Group {
-                        if viewModel.isPaired && !viewModel.isAdvertising {
+                        if stage == .paired && !viewModel.isAdvertising {
                             Image(systemName: "checkmark")
                                 .transition(.scale.combined(with: .opacity))
-                        } else if viewModel.isAdvertising {
-                            Image(systemName: "antenna.radiowaves.left.and.right")
+                        } else if stage == .developerMode {
+                            Image(systemName: "gearshape.fill")
                                 .transition(.scale.combined(with: .opacity))
                         } else {
-                            Image(systemName: "wifi.slash")
+                            Image(systemName: "antenna.radiowaves.left.and.right")
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundColor(.white)
+                    .shadow(color: Color.black.opacity(0.18), radius: 3, y: 1)
                 }
-                .frame(height: 220)
-                .padding(.top, viewModel.isAdvertising ? 20 : 0)
-                .padding(.bottom, viewModel.isAdvertising ? 20 : 0)
-                
+                .frame(height: 240)
+                .padding(.top, viewModel.isAdvertising ? 16 : 0)
+                .padding(.bottom, viewModel.isAdvertising ? 16 : 0)
+
                 // Status Info
                 VStack(spacing: 8) {
-                    Text(viewModel.statusText)
+                    Text(stage == .developerMode ? "打开开发者模式" : viewModel.statusText)
                         .font(.title2)
                         .fontWeight(.bold)
                         .multilineTextAlignment(.center)
                     
-                    Text(viewModel.subStatusText)
+                    Text(stage == .developerMode ? "打开后点上面「已打开，继续」，再开始配对。" : viewModel.subStatusText)
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -171,31 +253,49 @@ struct WirelessPairView: View {
                 
                 Spacer()
                 
-                // Main Button
-                SwiftUI.Button(action: togglePairing) {
-                    HStack {
-                        if viewModel.isAdvertising {
-                            Text("Stop Pairing Server")
-                                .transition(.scale.combined(with: .opacity))
-                        } else if viewModel.isPaired {
-                            Text("重新配对")
-                                .transition(.scale.combined(with: .opacity))
-                        } else {
-                            Text("Start Pairing Server")
-                                .transition(.scale.combined(with: .opacity))
+                // Main Button. Hidden on the guide page: the only way
+                // forward there is the user's own "已打开，继续" tap.
+                if stage != .developerMode {
+                    VStack(spacing: 14) {
+                        SwiftUI.Button(action: togglePairing) {
+                            HStack {
+                                if viewModel.isAdvertising {
+                                    Text("停止配对")
+                                        .transition(.scale.combined(with: .opacity))
+                                } else if stage == .paired {
+                                    Text("重新配对")
+                                        .transition(.scale.combined(with: .opacity))
+                                } else {
+                                    Text("开始配对")
+                                        .transition(.scale.combined(with: .opacity))
+                                }
+                            }
+                            .font(.headline)
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 56)
+                            .background(viewModel.isAdvertising ? Color.red : Color.accentColor)
+                            .clipShape(Capsule())
+                            .shadow(color: (viewModel.isAdvertising ? Color.red : Color.accentColor).opacity(0.3), radius: 10, y: 5)
+                        }
+                        .animation(.spring(response: 0.28, dampingFraction: 0.65), value: viewModel.isAdvertising)
+
+                        if stage == .pairing && !viewModel.isAdvertising {
+                            SwiftUI.Button {
+                                withAnimation(spring) {
+                                    stage = .developerMode
+                                }
+                            } label: {
+                                Text("返回上一步")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundColor(.secondary)
+                            }
                         }
                     }
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(viewModel.isAdvertising ? Color.red : Color.accentColor)
-                    .clipShape(Capsule())
-                    .shadow(color: (viewModel.isAdvertising ? Color.red : Color.accentColor).opacity(0.3), radius: 10, y: 5)
+                    .padding(.horizontal, 32)
+                    .padding(.bottom, 32)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .animation(.spring(response: 0.28, dampingFraction: 0.65), value: viewModel.isAdvertising)
-                .padding(.horizontal, 32)
-                .padding(.bottom, 32)
         }
         .navigationTitle("Wireless Pairing")
         #if !os(tvOS)
@@ -216,20 +316,45 @@ struct WirelessPairView: View {
         .onChange(of: viewModel.isAdvertising) { advertising in
             if advertising {
                 ripple = false
-                breathing = false
                 DispatchQueue.main.async {
                     ripple = true
-                    breathing = true
                 }
             } else {
                 ripple = false
-                breathing = false
+                if repairing {
+                    // The re-pairing the user started has ended; the
+                    // pairing file (old or freshly written) is in place.
+                    repairing = false
+                    withAnimation(spring) {
+                        stage = .paired
+                    }
+                }
+            }
+        }
+        .onChange(of: viewModel.isPaired) { paired in
+            // Only the pairing the user just completed by entering the
+            // code moves the page to 已配对.
+            if paired && !viewModel.isAdvertising && stage == .pairing {
+                withAnimation(spring) {
+                    stage = .paired
+                }
             }
         }
         .onAppear {
+            // Land on the truthful page when entering: already paired
+            // shows 已配对, already advertising shows the pairing page.
+            // After that, only the user's taps move the page.
             if viewModel.isAdvertising {
+                stage = .pairing
                 ripple = true
+            } else if viewModel.isPaired {
+                stage = .paired
+            }
+            breathing = false
+            rotating = false
+            DispatchQueue.main.async {
                 breathing = true
+                rotating = true
             }
             debugLog("[WirelessPairView] onAppear (isAdvertising=\(viewModel.isAdvertising), serviceID=\(viewModel.serviceID ?? "nil"), port=\(viewModel.port.map(String.init) ?? "nil"))")
         }
@@ -265,7 +390,7 @@ struct WirelessPairView: View {
                 }
             }
         }
-        .alert("第二步：输入配对码", isPresented: $viewModel.isPinPromptPresented) {
+        .alert("输入配对码", isPresented: $viewModel.isPinPromptPresented) {
             TextField("6 位配对码", text: $viewModel.enteredPin)
                 .keyboardType(.numberPad)
             SwiftUI.Button("配对") {
@@ -279,9 +404,22 @@ struct WirelessPairView: View {
         }
     }
     
+    private var orbColor: Color {
+        if stage == .paired && !viewModel.isAdvertising {
+            return .green
+        }
+        return .accentColor
+    }
+
     private func togglePairing() {
         debugLog("[WirelessPairView] togglePairing tapped (currently isAdvertising=\(viewModel.isAdvertising))")
         withAnimation(spring) {
+            if stage == .paired && !viewModel.isAdvertising {
+                // 重新配对 is the user's tap: back to the pairing page,
+                // then start advertising.
+                stage = .pairing
+                repairing = true
+            }
             viewModel.togglePairing()
         }
     }
@@ -302,7 +440,7 @@ struct WirelessPairPinDialog: View {
                     .padding(.top, 24)
                 
                 VStack(spacing: 6) {
-                    Text("第二步：输入配对码")
+                    Text("输入配对码")
                         .font(.title2)
                         .fontWeight(.bold)
                     
