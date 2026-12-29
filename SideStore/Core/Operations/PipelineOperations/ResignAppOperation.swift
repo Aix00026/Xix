@@ -57,11 +57,21 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
     private func prepareAppBundle(for targetAppBundle: ALTApplication, profiles: [String: ALTProvisioningProfile], appexBundleIds: [String: String]) async throws -> URL {
 
         let bundleIdentifier = context.targetBundleIdentifier
-        // 通用（通配）描述文件的 bundleIdentifier 是 "*" / "com.example.*"
-        // 这样的模式，不是应用真实包名。真实包名用管线派生的目标 ID，
-        // 每个应用不同、能共存；旧代码写模式本身，所有付费应用共用
-        // 同一个包名互相顶掉，是串包根源。
-        let finalBundleIdentifier = bundleIdentifier
+        // 付费签名：通用（通配）描述文件的 bundleIdentifier 是 "*" /
+        // "com.example.*" 这样的模式，不是应用真实包名，真实包名用
+        // 管线派生的目标 ID，每个应用不同、能共存。
+        // Apple ID 签名：描述文件是按「目标包名.团队ID」注册的精确
+        // App ID，真实包名就是描述文件的 bundleIdentifier。写目标
+        // 包名（少了团队后缀）会和描述文件对不上，签名器按包名找
+        // 不到描述文件、ID 签直接失败——付费串包修复曾误伤这里。
+        let finalBundleIdentifier: String
+        if context.isXixPaidSigning {
+            finalBundleIdentifier = bundleIdentifier
+        } else if let profile = context.useMainProfile ? profiles.values.first : profiles[bundleIdentifier] {
+            finalBundleIdentifier = profile.bundleIdentifier
+        } else {
+            finalBundleIdentifier = bundleIdentifier
+        }
         
         // Use customized bundle ID if applicable
         let openURL = InstalledApp.openAppURL(targetBundleIdentifier: finalBundleIdentifier)
@@ -128,7 +138,11 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         }
         var infoDictionary = parser.rawDictionary as [String: Any]
         
-        let newBundleID = appexBundleIds[identifier] ?? identifier
+        // 付费：派生目标 ID（通配模式不能写进应用，扩展也各用派生 ID）。
+        // Apple ID：描述文件的精确 App ID（目标包名.团队ID，扩展同理），
+        // 与签名器按包名匹配描述文件、系统校验 application-identifier 一致。
+        let newBundleID = appexBundleIds[identifier]
+            ?? (context.isXixPaidSigning ? identifier : profile.bundleIdentifier)
         infoDictionary[kCFBundleIdentifierKey as String] = newBundleID
 
         // Fix-up BGTaskScheduler identifiers so they stay under the new bundle ID.
