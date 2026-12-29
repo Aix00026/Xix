@@ -77,6 +77,7 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
 
         snowOverlayView.isUserInteractionEnabled = false
         snowOverlayView.backgroundColor = .clear
+        snowOverlayView.layer.zPosition = 999 // 压在三页内容和底栏之上整页飘
         snowOverlayView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(snowOverlayView)
         NSLayoutConstraint.activate([

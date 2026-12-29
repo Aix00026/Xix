@@ -32,20 +32,38 @@ final class XixSnowView: UIView
         layer.emitterPosition = CGPoint(x: bounds.width / 2, y: -10)
         layer.emitterSize = CGSize(width: bounds.width, height: 1)
         layer.emitterShape = .line
-        let cell = CAEmitterCell()
-        // 全页面飘雪：从最上飘到最下约 9 秒，速度适中不快不慢
-        cell.birthRate = 8
-        cell.lifetime = 12
-        cell.velocity = 55
-        cell.velocityRange = 18
-        cell.yAcceleration = 8
-        cell.xAcceleration = 4
-        cell.scale = 0.05
-        cell.scaleRange = 0.035
-        cell.alphaRange = 0.35
-        cell.spin = 0.4
-        cell.contents = Self.snowflakeImage().cgImage
-        layer.emitterCells = [cell]
+        layer.zPosition = 999
+        // 预热：一打开三页就已经满屏飘雪，不用等雪从顶部慢慢落下来
+        layer.beginTime = CACurrentMediaTime() - 10
+        let image = Self.snowflakeImage().cgImage
+        // 两层雪花（远小近大），都必须朝下飘：
+        // emissionLongitude 默认 0 是朝右横飞出屏幕，之前没设所以三页看不到雪。
+        func makeCell(birthRate: Float, velocity: CGFloat, scale: CGFloat,
+                      scaleRange: CGFloat, alpha: Float) -> CAEmitterCell
+        {
+            let cell = CAEmitterCell()
+            cell.birthRate = birthRate
+            cell.lifetime = 14
+            cell.lifetimeRange = 3
+            cell.velocity = velocity
+            cell.velocityRange = 14
+            cell.emissionLongitude = .pi / 2 // 朝下
+            cell.emissionRange = 0.28 // 左右微微散开
+            cell.yAcceleration = 6
+            cell.xAcceleration = 3
+            cell.scale = scale
+            cell.scaleRange = scaleRange
+            cell.color = UIColor.white.withAlphaComponent(CGFloat(alpha)).cgColor
+            cell.alphaRange = 0.15
+            cell.spin = 0.4
+            cell.spinRange = 0.6
+            cell.contents = image
+            return cell
+        }
+        layer.emitterCells = [
+            makeCell(birthRate: 10, velocity: 42, scale: 0.13, scaleRange: 0.05, alpha: 0.75),
+            makeCell(birthRate: 7, velocity: 58, scale: 0.24, scaleRange: 0.08, alpha: 0.95),
+        ]
         self.layer.addSublayer(layer)
         emitter = layer
     }
@@ -55,27 +73,38 @@ final class XixSnowView: UIView
         let size = CGSize(width: 48, height: 48)
         return UIGraphicsImageRenderer(size: size).image { ctx in
             let c = ctx.cgContext
-            c.setStrokeColor(UIColor.white.withAlphaComponent(0.95).cgColor)
-            c.setLineWidth(3)
             c.setLineCap(.round)
             let center = CGPoint(x: 24, y: 24)
-            for i in 0..<6
+            func flakePath() -> CGPath
             {
-                let angle = CGFloat(i) * .pi / 3
-                let end = CGPoint(x: center.x + cos(angle) * 18,
-                                  y: center.y + sin(angle) * 18)
-                c.move(to: center)
-                c.addLine(to: end)
-                for sign: CGFloat in [-1, 1]
+                let path = CGMutablePath()
+                for i in 0..<6
                 {
-                    let branchAngle = angle + sign * .pi / 4
-                    let base = CGPoint(x: center.x + cos(angle) * 11,
-                                       y: center.y + sin(angle) * 11)
-                    c.move(to: base)
-                    c.addLine(to: CGPoint(x: base.x + cos(branchAngle) * 7,
-                                          y: base.y + sin(branchAngle) * 7))
+                    let angle = CGFloat(i) * .pi / 3
+                    let end = CGPoint(x: center.x + cos(angle) * 18,
+                                      y: center.y + sin(angle) * 18)
+                    path.move(to: center)
+                    path.addLine(to: end)
+                    for sign: CGFloat in [-1, 1]
+                    {
+                        let branchAngle = angle + sign * .pi / 4
+                        let base = CGPoint(x: center.x + cos(angle) * 11,
+                                           y: center.y + sin(angle) * 11)
+                        path.move(to: base)
+                        path.addLine(to: CGPoint(x: base.x + cos(branchAngle) * 7,
+                                                 y: base.y + sin(branchAngle) * 7))
+                    }
                 }
+                return path
             }
+            // 先描一层蓝灰边，浅色页面上白雪花也能看清；深色页上就是淡淡光晕
+            c.addPath(flakePath())
+            c.setStrokeColor(UIColor(red: 0.45, green: 0.58, blue: 0.78, alpha: 0.55).cgColor)
+            c.setLineWidth(5.5)
+            c.strokePath()
+            c.addPath(flakePath())
+            c.setStrokeColor(UIColor.white.withAlphaComponent(0.98).cgColor)
+            c.setLineWidth(3)
             c.strokePath()
         }
     }
