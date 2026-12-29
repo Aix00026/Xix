@@ -39,7 +39,10 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
             var profiles = [effectiveBundleId: overrideProfile]
             if !self.context.useMainProfile, !appExtensions.isEmpty {
                 for appExtension in appExtensions {
-                    let updatedExtensionBundleId = appExtension.bundleIdentifier.replacingOccurrences(of: targetAppBundle.bundleIdentifier, with: effectiveBundleId)
+                    let updatedExtensionBundleId = XixPaidSigning.extensionBundleIdentifier(
+                        originalExtensionBundleIdentifier: appExtension.bundleIdentifier,
+                        originalAppBundleIdentifiers: [self.context.bundleIdentifier, targetAppBundle.bundleIdentifier],
+                        targetAppBundleIdentifier: effectiveBundleId)
                     profiles[updatedExtensionBundleId] = overrideProfile
                 }
             }

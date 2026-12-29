@@ -119,7 +119,10 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         try self.removeMissingAppExtensionReferences(from: appBundle)
         
         for appExtension in appBundle.appExtensions {
-            let updatedAppExBundleId = appExtension.bundleIdentifier.replacingOccurrences(of: targetAppBundle.bundleIdentifier, with: bundleIdentifier)
+            let updatedAppExBundleId = XixPaidSigning.extensionBundleIdentifier(
+                originalExtensionBundleIdentifier: appExtension.bundleIdentifier,
+                originalAppBundleIdentifiers: [context.bundleIdentifier, targetAppBundle.bundleIdentifier],
+                targetAppBundleIdentifier: bundleIdentifier)
             try self.prepare(appExtension, bundleID: updatedAppExBundleId, profiles: profiles, appexBundleIds: appexBundleIds)
         }
         
@@ -149,6 +152,23 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
            identifier != context.targetBundleIdentifier,
            identifier.hasPrefix(context.targetBundleIdentifier + ".") {
             newBundleID = profile.bundleIdentifier + String(identifier.dropFirst(context.targetBundleIdentifier.count))
+        }
+        // 付费兜底：写进应用的包名必须被描述文件覆盖。
+        // 主包名被冲回原包名、或扩展没派生进通配前缀时，
+        // 在这里重新派生，绝不把通配外的 ID 交给签名器。
+        if context.isXixPaidSigning, !XixPaidSigning.profile(profile, matches: newBundleID) {
+            let derivedMain = XixPaidSigning.targetBundleIdentifier(
+                profile: profile,
+                originalBundleIdentifier: context.bundleIdentifier,
+                preferredBundleIdentifier: context.targetBundleIdentifier)
+            if identifier == context.targetBundleIdentifier || identifier == context.bundleIdentifier {
+                newBundleID = derivedMain
+            } else {
+                newBundleID = XixPaidSigning.extensionBundleIdentifier(
+                    originalExtensionBundleIdentifier: identifier,
+                    originalAppBundleIdentifiers: [context.bundleIdentifier, context.targetBundleIdentifier],
+                    targetAppBundleIdentifier: derivedMain)
+            }
         }
         guard !newBundleID.contains("*") else {
             throw OperationError.invalidParameters("描述文件通配模式不能当真实包名写入应用：\(newBundleID)")

@@ -102,7 +102,16 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
 
             let mainModifiedPlist = result.modifiedPlists[initialBundleID] ?? [:]
             let customID = InfoPlistParser(dictionary: mainModifiedPlist).bundleIdentifier
-            if let customID = customID, !customID.isEmpty, customID != context.bundleIdentifier {
+            if context.isXixPaidSigning, let paidProfile = context.overrideProvisioningProfile {
+                // 付费：签名页带回的通常是原包名，不能把管线已派生的
+                // 通配内目标 ID 冲回原包名，否则主应用和扩展都落在
+                // 通配前缀外，签名器找不到匹配的描述文件。
+                // 用户真改了且在通配内则保留，通配外一律重新派生。
+                context.customBundleIdentifier = XixPaidSigning.targetBundleIdentifier(
+                    profile: paidProfile,
+                    originalBundleIdentifier: context.bundleIdentifier,
+                    preferredBundleIdentifier: customID)
+            } else if let customID = customID, !customID.isEmpty, customID != context.bundleIdentifier {
                 context.customBundleIdentifier = customID
             } else {
                 context.customBundleIdentifier = nil
@@ -132,7 +141,12 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
             
             context.appendTeamID = result.appendTeamID
-            if result.customID != context.bundleIdentifier {
+            if context.isXixPaidSigning, let paidProfile = context.overrideProvisioningProfile {
+                context.customBundleIdentifier = XixPaidSigning.targetBundleIdentifier(
+                    profile: paidProfile,
+                    originalBundleIdentifier: context.bundleIdentifier,
+                    preferredBundleIdentifier: result.customID)
+            } else if result.customID != context.bundleIdentifier {
                 context.customBundleIdentifier = result.customID
             } else {
                 context.customBundleIdentifier = nil

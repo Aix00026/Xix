@@ -181,6 +181,32 @@ enum XixPaidSigning
         return prefix + String(sanitized)
     }
 
+    /// 扩展包名派生：必须落在派生后的主包名之下，
+    /// 从而落在通配描述文件前缀内。原扩展 ID 是
+    /// 「原主包名.后缀」时换成「派生主包名.后缀」；
+    /// 不以原主包名开头的扩展（个别应用乱写）也拼到
+    /// 派生主包名之下，绝不保留通配外的原扩展 ID，
+    /// 否则签名器报找不到匹配的描述文件。
+    static func extensionBundleIdentifier(originalExtensionBundleIdentifier: String,
+                                          originalAppBundleIdentifiers: [String],
+                                          targetAppBundleIdentifier: String) -> String
+    {
+        let ext = originalExtensionBundleIdentifier
+        if ext == targetAppBundleIdentifier || ext.hasPrefix(targetAppBundleIdentifier + ".") {
+            return ext
+        }
+        for original in originalAppBundleIdentifiers where !original.isEmpty {
+            if ext == original { return targetAppBundleIdentifier }
+            if ext.hasPrefix(original + ".") {
+                return targetAppBundleIdentifier + String(ext.dropFirst(original.count))
+            }
+        }
+        let sanitized = ext.lowercased().map { character -> Character in
+            character.isLetter || character.isNumber || character == "." || character == "-" ? character : "-"
+        }
+        return targetAppBundleIdentifier + "." + String(sanitized)
+    }
+
     /// 描述文件对应的签名团队。type 取 .organization：
     /// TeamType.allowedFeatures 对 individual / organization 同为付费集，
     /// 对签名流程等价；真实团队类型描述文件里没有，未核实、待真机确认。
