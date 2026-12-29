@@ -10,9 +10,10 @@ import SwiftUI
 
 struct WirelessPairView: View {
     @StateObject private var viewModel = WirelessPairViewModel()
+    @State private var ripple = false
+    @State private var breathing = false
     
     private let spring = Animation.spring(response: 0.35, dampingFraction: 0.68)
-    private let pulse = Animation.interactiveSpring(response: 1.5, dampingFraction: 0.55)
     
     var body: some View {
         VStack(spacing: 24) {
@@ -25,21 +26,30 @@ struct WirelessPairView: View {
                                 colors: viewModel.isAdvertising ? [Color.accentColor.opacity(0.25), Color.clear] : [Color.gray.opacity(0.1), Color.clear],
                                 center: .center,
                                 startRadius: 20,
-                                endRadius: 100
+                                endRadius: 110
                             )
                         )
-                        .frame(width: 220, height: 220)
-                        .scaleEffect(viewModel.isAdvertising ? 1.2 : 1.0)
+                        .frame(width: 240, height: 240)
+                        .scaleEffect(breathing && viewModel.isAdvertising ? 1.15 : 1.0)
                         .opacity(viewModel.isAdvertising ? 1.0 : 0.5)
-                        .animation(viewModel.isAdvertising ? pulse.repeatForever(autoreverses: true) : .default, value: viewModel.isAdvertising)
-                    
-                    // Secondary pulsing ring
-                    Circle()
-                        .stroke(viewModel.isAdvertising ? Color.accentColor.opacity(0.3) : Color.gray.opacity(0.2), lineWidth: 2)
-                        .frame(width: 140, height: 140)
-                        .scaleEffect(viewModel.isAdvertising ? 1.15 : 1.0)
-                        .opacity(viewModel.isAdvertising ? 0.8 : 0.0)
-                        .animation(viewModel.isAdvertising ? pulse.delay(0.2).repeatForever(autoreverses: true) : .default, value: viewModel.isAdvertising)
+                        .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: breathing)
+
+                    // Radar ripple rings expanding outward while advertising
+                    if viewModel.isAdvertising {
+                        ForEach(0..<3, id: \.self) { index in
+                            Circle()
+                                .stroke(Color.accentColor.opacity(0.45), lineWidth: 2)
+                                .frame(width: 100, height: 100)
+                                .scaleEffect(ripple ? 2.2 : 0.9)
+                                .opacity(ripple ? 0.0 : 0.7)
+                                .animation(
+                                    .easeOut(duration: 2.4)
+                                        .repeatForever(autoreverses: false)
+                                        .delay(Double(index) * 0.8),
+                                    value: ripple
+                                )
+                        }
+                    }
 
                     // Central Orb
                     Circle()
@@ -51,7 +61,9 @@ struct WirelessPairView: View {
                             )
                         )
                         .frame(width: 90, height: 90)
+                        .scaleEffect(breathing && viewModel.isAdvertising ? 1.07 : 1.0)
                         .shadow(color: viewModel.isAdvertising ? Color.accentColor.opacity(0.5) : Color.clear, radius: 15)
+                        .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: breathing)
                     
                     Group {
                         if viewModel.isAdvertising {
@@ -76,32 +88,14 @@ struct WirelessPairView: View {
                         .fontWeight(.bold)
                         .multilineTextAlignment(.center)
                     
-                    if viewModel.serviceID == nil {
-                        Text(viewModel.subStatusText)
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
-                            .transition(.scale.combined(with: .opacity))
-                    }
+                    Text(viewModel.subStatusText)
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                        .transition(.scale.combined(with: .opacity))
                 }
                 
-                // Connection Details Card
-                if let serviceID = viewModel.serviceID, let port = viewModel.port {
-                        ConnectionDetailsCard(serviceID: serviceID, port: port)
-                            .transition(.scale(scale: 0.95).combined(with: .opacity))
-
-                    HStack(spacing: 8) {
-                            Image(systemName: "wifi")
-                                .font(.subheadline)
-                                .foregroundColor(.accentColor)
-                            Text("Ensure both devices are on the same Wi-Fi network.")
-                                .font(.footnote)
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.top, 4)
-                }
-
                 // Error Display
                 if let error = viewModel.errorMessage {
                     Text(error)
@@ -153,7 +147,24 @@ struct WirelessPairView: View {
                 .accessibilityLabel("Connect to Target Device")
             }
         }
+        .onChange(of: viewModel.isAdvertising) { advertising in
+            if advertising {
+                ripple = false
+                breathing = false
+                DispatchQueue.main.async {
+                    ripple = true
+                    breathing = true
+                }
+            } else {
+                ripple = false
+                breathing = false
+            }
+        }
         .onAppear {
+            if viewModel.isAdvertising {
+                ripple = true
+                breathing = true
+            }
             debugLog("[WirelessPairView] onAppear (isAdvertising=\(viewModel.isAdvertising), serviceID=\(viewModel.serviceID ?? "nil"), port=\(viewModel.port.map(String.init) ?? "nil"))")
         }
         .onDisappear {
@@ -279,97 +290,5 @@ struct WirelessPairPinDialog: View {
             .padding([.top, .trailing], 16)
         }
         .background(Color.shellBackground)
-    }
-}
-
-struct ConnectionDetailsCard: View {
-    let serviceID: String
-    let port: Int
-    
-    var rows: [(label: String, value: String)] {[
-        (NSLocalizedString("Device ID", comment: ""), serviceID),
-        (NSLocalizedString("Port", comment: ""), String(port))
-    ]}
-    
-    var body: some View {
-        VStack(alignment: .leading) {
-            HStack{
-                Image(systemName: "network")
-                    .foregroundColor(.accentColor)
-                Text("Connection Details")
-                    .font(.headline)
-            }
-            .padding(.horizontal, 16)
-
-            VStack(alignment: .leading, spacing: 0){
-                ForEach(0..<rows.count, id: \.self) { index in
-                    let (label, value) = rows[index]
-                    let isFirst = index == 0
-                    let isLast = index == rows.count - 1
-                    
-                    VStack(alignment: .leading, spacing: 0) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(label)
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            Text(value)
-                                .font(.subheadline)
-                                .fontWeight(.semibold)
-                                .lineLimit(1)
-                        }
-                        .padding(.vertical, 12)
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        
-                        if !isLast {
-                            Divider()
-                                .padding(.leading, 16)
-                        }
-                    }
-                    #if !os(tvOS)
-                    .background(Color.shellCard)
-                    #else
-                    .background(Color.white.opacity(0.1))
-                    #endif
-                    .clipShape(
-                        RoundedCorner(
-                            radius: 20,
-                            corners: {
-                                var c: UIRectCorner = []
-                                if isFirst { c.formUnion([.topLeft, .topRight]) }
-                                if isLast { c.formUnion([.bottomLeft, .bottomRight]) }
-                                return c
-                            }()
-                        )
-                    )
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        SwiftUI.Button {
-                            #if !os(tvOS)
-                            UIPasteboard.general.string = value
-                            #endif
-                        } label: {
-                            Label(String(format: NSLocalizedString("Copy %@", comment: ""), label), systemImage: "doc.on.doc")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-}
-
-// MARK: - Selective Corner Rounding Shape
-private struct RoundedCorner: Shape {
-    var radius: CGFloat
-    var corners: UIRectCorner
-    
-    func path(in rect: CGRect) -> Path {
-        let path = UIBezierPath(
-            roundedRect: rect,
-            byRoundingCorners: corners,
-            cornerRadii: CGSize(width: radius, height: radius)
-        )
-        return Path(path.cgPath)
     }
 }
