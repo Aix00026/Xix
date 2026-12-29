@@ -38,11 +38,28 @@ struct PairingFileManagementView: View {
         return PairingFileManager.shared.hasPairingFile(for: .lockdown)
     }
 
+    /// 无线已经配上时，电脑配对不是必需的；只有无线真实配对且
+    /// 电脑还没配时才显示无需配对，状态不写死。
+    private var computerPairingNotNeeded: Bool {
+        wirelessPaired && !computerPaired
+    }
+
     @ViewBuilder
     private func pairingStatusText(paired: Bool) -> some View {
         Text(paired ? "已配对" : "未配对")
             .font(.system(size: 14, weight: .semibold))
             .foregroundColor(paired ? .green : Color.shellSecondaryText)
+    }
+
+    @ViewBuilder
+    private var computerPairingStatusText: some View {
+        if computerPairingNotNeeded {
+            Text("无需配对")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.green)
+        } else {
+            pairingStatusText(paired: computerPaired)
+        }
     }
 
     var body: some View {
@@ -529,7 +546,7 @@ struct PairingFileManagementView: View {
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(Color.shellPrimaryText)
                         Spacer()
-                        pairingStatusText(paired: computerPaired)
+                        computerPairingStatusText
                         Image(systemName: "chevron.right")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Color.shellSecondaryText)
@@ -575,9 +592,9 @@ struct PairingFileManagementView: View {
                 Label(wirelessPaired ? "无线配对已完成" : "无线配对未完成",
                       systemImage: wirelessPaired ? "checkmark.circle.fill" : "xmark.circle")
                     .foregroundColor(wirelessPaired ? .green : Color.shellSecondaryText)
-                Label(computerPaired ? "电脑配对已完成" : "电脑配对未完成",
-                      systemImage: computerPaired ? "checkmark.circle.fill" : "xmark.circle")
-                    .foregroundColor(computerPaired ? .green : Color.shellSecondaryText)
+                Label(computerPaired ? "电脑配对已完成" : (computerPairingNotNeeded ? "电脑无需配对" : "电脑配对未完成"),
+                      systemImage: (computerPaired || computerPairingNotNeeded) ? "checkmark.circle.fill" : "xmark.circle")
+                    .foregroundColor((computerPaired || computerPairingNotNeeded) ? .green : Color.shellSecondaryText)
                 Label(ConnectionConfig.shared.useLocalVPN ? "回环隧道已开启" : "回环隧道未开启",
                       systemImage: ConnectionConfig.shared.useLocalVPN ? "checkmark.circle.fill" : "xmark.circle")
                     .foregroundColor(ConnectionConfig.shared.useLocalVPN ? .green : Color.shellSecondaryText)
