@@ -2244,51 +2244,115 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
 
     // MARK: - 分组行子半屏（系统液态玻璃）
 
-    private func presentEditSheet(title: String, field: UITextField, hint: String?, onSave: @escaping (String) -> Void)
+    /// 改名 / 改 Bundle ID 子半屏：液态玻璃小半屏，打开自动聚焦全选，
+    /// 键盘不挡按钮，即时校验（不合法保存禁用+红字提示），可恢复原值，
+    /// 回车直接保存。校验返回 nil 表示合法，否则返回错误提示。
+    private func presentEditSheet(title: String,
+                                  field: UITextField,
+                                  originalValue: String,
+                                  restoreTitle: String,
+                                  hint: String?,
+                                  validate: @escaping (String) -> String?,
+                                  onSave: @escaping (String) -> Void)
     {
         let sheet = UIViewController()
-        let titleLabel = UILabel()
-        titleLabel.text = title
-        titleLabel.font = .systemFont(ofSize: 20, weight: .bold)
-        titleLabel.textColor = ShellTheme.primaryText
+        let header = makeSubSheetHeader(title: title)
+
         let editField = UITextField()
         editField.text = field.text
+        editField.placeholder = field.placeholder
         editField.autocapitalizationType = field.autocapitalizationType
         editField.autocorrectionType = field.autocorrectionType
         editField.keyboardType = field.keyboardType
+        editField.returnKeyType = .done
+        editField.clearButtonMode = .whileEditing
         Self.styleField(editField)
-        var views: [UIView] = [titleLabel, editField]
-        if let hint { views.append(Self.makeHint(hint)) }
+
+        let errorLabel = UILabel()
+        errorLabel.font = .systemFont(ofSize: 13)
+        errorLabel.textColor = .systemRed
+        errorLabel.numberOfLines = 0
+        errorLabel.isHidden = true
+
+        let restore = Self.makeSmallButton(title: restoreTitle, symbol: "arrow.uturn.backward", target: self, action: #selector(dismissSubSheet))
         let cancel = Self.makeSmallButton(title: "取消", symbol: "xmark", target: self, action: #selector(dismissSubSheet))
         let save = UIButton(type: .system)
         save.setTitle("保存", for: .normal)
-        save.backgroundColor = .systemBlue
-        save.setTitleColor(.white, for: .normal)
+        save.backgroundColor = ShellTheme.accentColor
+        save.setTitleColor(ShellTheme.onAccentColor, for: .normal)
         save.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
         save.layer.cornerRadius = 12
         save.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        save.addAction(UIAction { [weak self, weak sheet] _ in
-            onSave((editField.text ?? "").trimmingCharacters(in: .whitespaces))
-            sheet?.dismiss(animated: true)
-            _ = self
+
+        func currentValue() -> String
+        {
+            (editField.text ?? "").trimmingCharacters(in: .whitespaces)
+        }
+        func refreshValidation()
+        {
+            let error = validate(currentValue())
+            errorLabel.text = error
+            errorLabel.isHidden = error == nil
+            save.isEnabled = error == nil
+            save.alpha = error == nil ? 1 : 0.4
+        }
+        func doSave()
+        {
+            guard validate(currentValue()) == nil else
+            {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                return
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onSave(currentValue())
+            sheet.dismiss(animated: true)
+        }
+
+        restore.removeTarget(self, action: #selector(dismissSubSheet), for: .touchUpInside)
+        restore.addAction(UIAction { _ in
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            editField.text = originalValue
+            refreshValidation()
         }, for: .touchUpInside)
+        save.addAction(UIAction { _ in doSave() }, for: .touchUpInside)
+        editField.addAction(UIAction { _ in refreshValidation() }, for: .editingChanged)
+        editField.addAction(UIAction { _ in doSave() }, for: .editingDidEndOnExit)
+        refreshValidation()
+
         let buttons = UIStackView(arrangedSubviews: [cancel, save])
         buttons.axis = .horizontal
         buttons.spacing = 12
         buttons.distribution = .fillEqually
+        var views: [UIView] = [header, editField, errorLabel]
+        if let hint { views.append(Self.makeHint(hint)) }
+        views.append(restore)
         views.append(buttons)
         let stack = UIStackView(arrangedSubviews: views)
         stack.axis = .vertical
-        stack.spacing = 16
+        stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         sheet.view.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.topAnchor, constant: 20),
             stack.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor, constant: -20),
+            // 键盘弹起时按钮不被挡住
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: sheet.view.keyboardLayoutGuide.topAnchor, constant: -16),
         ])
-        presentXixGlassSheet(sheet, detents: [.medium()])
-        editField.becomeFirstResponder()
+        if #available(iOS 16.0, *)
+        {
+            let detent = UISheetPresentationController.Detent.custom(identifier: .init("xixEditSheet")) { _ in 360 }
+            presentXixGlassSheet(sheet, detents: [detent, .medium()])
+        }
+        else
+        {
+            presentXixGlassSheet(sheet, detents: [.medium()])
+        }
+        // 呈现动画后再聚焦，避免键盘弹不出来；全选方便直接改
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak editField] in
+            editField?.becomeFirstResponder()
+            editField?.selectAll(nil)
+        }
     }
 
     @objc private func dismissSubSheet() { presentedViewController?.dismiss(animated: true) }
@@ -2296,8 +2360,12 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
     @objc private func editNameTapped()
     {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        presentEditSheet(title: "修改 App 名称", field: nameField, hint: nil) { [weak self] value in
-            guard !value.isEmpty else { return }
+        presentEditSheet(title: "修改 App 名称",
+                         field: nameField,
+                         originalValue: item.name,
+                         restoreTitle: "恢复原名",
+                         hint: "改的是装到桌面后显示的名字。",
+                         validate: { $0.isEmpty ? "App 名称不能为空。" : nil }) { [weak self] value in
             self?.nameField.text = value
             self?.nameValueLabel.text = value
         }
@@ -2311,21 +2379,62 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         {
             hint += "使用证书的 Bundle ID 签名：\(profiles[index - 1].bundleIdentifier)"
         }
-        presentEditSheet(title: "修改 Bundle ID", field: bundleField, hint: hint) { [weak self] value in
-            guard !value.isEmpty else { return }
+        presentEditSheet(title: "修改 Bundle ID",
+                         field: bundleField,
+                         originalValue: item.bundleIdentifier,
+                         restoreTitle: "恢复原 ID",
+                         hint: hint,
+                         validate: { value in
+                             // 与签名时同一口径：至少一段点分隔、无空格、每段字母数字或连字符
+                             let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+                             let valid = parts.count >= 2 && parts.allSatisfy { part in
+                                 !part.isEmpty && part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+                             }
+                             return valid ? nil : "Bundle ID 格式不正确，应类似 com.example.app。"
+                         }) { [weak self] value in
             self?.bundleField.text = value
             self?.bundleValueLabel.text = value
         }
     }
 
-    private func presentListSheet(title: String, content: UIView, hint: String?)
+    /// 子半屏顶部：左上返回按钮 + 标题，点返回回签名半屏。
+    private func makeSubSheetHeader(title: String) -> UIView
     {
-        let sheet = UIViewController()
+        let back = UIButton(type: .system)
+        var configuration = UIButton.Configuration.filled()
+        configuration.image = UIImage(systemName: "chevron.left")
+        configuration.baseBackgroundColor = ShellTheme.card
+        configuration.baseForegroundColor = ShellTheme.primaryText
+        configuration.cornerStyle = .capsule
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
+        back.configuration = configuration
+        back.setTitle("返回", for: .normal)
+        back.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        back.addTarget(self, action: #selector(backFromSubSheet), for: .touchUpInside)
+        back.setContentHuggingPriority(.required, for: .horizontal)
+
         let titleLabel = UILabel()
         titleLabel.text = title
         titleLabel.font = .systemFont(ofSize: 20, weight: .bold)
         titleLabel.textColor = ShellTheme.primaryText
-        var views: [UIView] = [titleLabel, content]
+
+        let header = UIStackView(arrangedSubviews: [back, titleLabel])
+        header.axis = .horizontal
+        header.spacing = 12
+        header.alignment = .center
+        return header
+    }
+
+    @objc private func backFromSubSheet()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        presentedViewController?.dismiss(animated: true)
+    }
+
+    private func presentListSheet(title: String, content: UIView, hint: String?)
+    {
+        let sheet = UIViewController()
+        var views: [UIView] = [makeSubSheetHeader(title: title), content]
         if let hint { views.append(Self.makeHint(hint)) }
         let stack = UIStackView(arrangedSubviews: views)
         stack.axis = .vertical
@@ -2358,14 +2467,19 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
     @objc private func editIconTapped()
     {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        let buttons = UIStackView(arrangedSubviews: [
+        let iconButtons = [
             Self.makeSmallButton(title: "照片", symbol: "photo", target: self, action: #selector(pickIconFromPhotos)),
             Self.makeSmallButton(title: "文件", symbol: "folder", target: self, action: #selector(pickIconFromFiles)),
             Self.makeSmallButton(title: "原图", symbol: "arrow.uturn.backward", target: self, action: #selector(restoreOriginalIcon)),
-        ])
-        buttons.axis = .horizontal
-        buttons.spacing = 10
-        buttons.distribution = .fillEqually
+        ]
+        for button in iconButtons
+        {
+            button.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        }
+        let buttons = UIStackView(arrangedSubviews: iconButtons)
+        buttons.axis = .vertical
+        buttons.spacing = 12
+        buttons.distribution = .fill
         presentListSheet(title: "App 图标", content: buttons, hint: nil)
     }
 
