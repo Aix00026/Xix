@@ -11,7 +11,6 @@ import UniformTypeIdentifiers
 import SideSign
 
 final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationContext, ALTApplication>, @unchecked Sendable {
-    var backgroundCompletionHandler: (() -> Void)?
     private(set) var app: AppProtocol
 
     private let appName: String
@@ -316,6 +315,7 @@ extension DownloadAppOperation {
 }
 
 private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    var backgroundCompletionHandler: (() -> Void)?
     let progress: Progress
     weak var task: URLSessionDownloadTask?
     private var lastLoggedPercent: Int = -1
