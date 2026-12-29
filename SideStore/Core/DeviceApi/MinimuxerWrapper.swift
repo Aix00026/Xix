@@ -210,6 +210,16 @@ public func ensureMinimuxerReady() async throws {
     // sees minimuxer as "pairing not loaded" even though the file is on
     // disk, and fails with a transient "Pairing Required" error.
     await AppBootManager.shared.waitForBootSequence()
+    // Xix 内置回环自动开：ID 签/续签前强制本地回环模式并启动 EMProxy，
+    // 不等用户手动开开关。已在运行时重复启动报错只记日志。
+    UserDefaults.standard.enableEMPforWireguard = true
+    UserDefaults.standard.useLocalVPN = true
+    await MainActor.run { ConnectionConfig.shared.useLocalVPN = true }
+    do {
+        try await startEMProxy()
+    } catch {
+        debugLog("[openSSS] ensureMinimuxerReady: startEMProxy auto-start: \(error)")
+    }
     if CellularRefreshManager.shared.isEnabled && UserDefaults.standard.enableEMPforWireguard {
         throw OperationError.invalidVPN(
             reason: "WireGuard VPN is not supported with Cellular Refresh because iOS pauses the WireGuard tunnel when cellular data is toggled off."
@@ -224,11 +234,27 @@ public func ensureMinimuxerReady() async throws {
     let reachableText = config.effectiveEndpointReachable.map { String(describing: $0) } ?? "unknown"
     debugLog("[openSSS] ensureMinimuxerReady: mode=.\(mode) endpoint=\(config.effectiveEndpointIp ?? "none") reachable=\(reachableText)")
     if !CellularRefreshManager.shared.isEnabled {
-        try await withRemotePairingRetry {
-            if case .failure(let error) = await isMinimuxerReady() {
-                throw error.asOperationError
+        // 回环刚自动开启时端点握手需要几秒，单次检查必报无法连接；
+        // 最多等约 6 秒重试，通了立刻走。
+        var lastError: Error?
+        for attempt in 0..<7 {
+            do {
+                try await withRemotePairingRetry {
+                    if case .failure(let error) = await isMinimuxerReady() {
+                        throw error.asOperationError
+                    }
+                }
+                lastError = nil
+                break
+            } catch {
+                lastError = error
+                debugLog("[openSSS] ensureMinimuxerReady: endpoint not ready attempt \(attempt + 1)/7: \(error)")
+                if attempt < 6 {
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
             }
         }
+        if let lastError { throw lastError }
     }
 }
 

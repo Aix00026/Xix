@@ -572,7 +572,7 @@ public extension UserDefaults
             #keyPath(UserDefaults.useLocalVPN): true,
             #keyPath(UserDefaults.acceptIPv6ConnectionConfig): false,
             #keyPath(UserDefaults.isAutoRetryRemotePairingPortEnabled): true,
-            #keyPath(UserDefaults.enableEMPforWireguard): false,
+            #keyPath(UserDefaults.enableEMPforWireguard): true, // Xix 内置回环自动开
             #keyPath(UserDefaults.skipNonCopyableBackupFiles): true,
             
             #keyPath(UserDefaults.responseCachingDisabled): false,
@@ -612,6 +612,10 @@ public extension UserDefaults
         UserDefaults.standard.isDebugModeEnabled = true
         
         UserDefaults.standard.register(defaults: defaults)
+        // Xix 内置回环自动开：旧版存过 false 也强制打开，
+        // 否则 ID 签安装时设备端点无法连接。
+        UserDefaults.standard.enableEMPforWireguard = true
+        UserDefaults.standard.useLocalVPN = true
         
         // MDC is unsupported and spareRestore is patched
         if !isMacDirtyCowSupported && ProcessInfo().sparseRestorePatched
