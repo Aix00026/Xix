@@ -2084,10 +2084,10 @@ private final class XixAixAppCell: UITableViewCell
 
     func configure(item: XixAixAppItem, state: State)
     {
-        nameLabel.text = item.app.name
-        subtitleLabel.text = item.app.subtitle ?? item.app.developerName ?? ""
+        nameLabel.text = item.app.name.isEmpty ? "未命名应用" : item.app.name
+        subtitleLabel.text = [item.app.subtitle, item.app.developerName].compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "暂无简介"
         metaLabel.text = item.metaText
-        xixSetRemoteIcon(iconView, url: item.app.iconURL, placeholderSymbol: "app.fill")
+        xixSetRemoteIcon(iconView, url: item.app.iconURL, placeholderSymbol: "app.fill", fallbackName: item.app.name)
 
         ringView.isHidden = true
         getButton.isHidden = false
@@ -2165,7 +2165,7 @@ private final class XixAixAppDetailViewController: UIViewController
         iconView.clipsToBounds = true
         iconView.backgroundColor = XixSourceUI.blue.withAlphaComponent(0.12)
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        xixSetRemoteIcon(iconView, url: item.app.iconURL, placeholderSymbol: "app.fill")
+        xixSetRemoteIcon(iconView, url: item.app.iconURL, placeholderSymbol: "app.fill", fallbackName: item.app.name)
 
         let nameLabel = UILabel()
         nameLabel.text = item.app.name
@@ -2174,7 +2174,7 @@ private final class XixAixAppDetailViewController: UIViewController
         nameLabel.numberOfLines = 0
 
         let subtitleLabel = UILabel()
-        subtitleLabel.text = item.app.subtitle ?? ""
+        subtitleLabel.text = item.app.subtitle?.isEmpty == false ? item.app.subtitle : "暂无简介"
         subtitleLabel.font = .systemFont(ofSize: 15)
         subtitleLabel.textColor = ShellTheme.secondaryText
         subtitleLabel.numberOfLines = 0
@@ -2195,7 +2195,7 @@ private final class XixAixAppDetailViewController: UIViewController
         metaLabel.numberOfLines = 0
 
         let descriptionLabel = UILabel()
-        descriptionLabel.text = item.app.localizedDescription ?? item.app.subtitle ?? "暂无简介。"
+        descriptionLabel.text = [item.app.localizedDescription, item.app.subtitle].compactMap { $0 }.first(where: { !$0.isEmpty }) ?? "暂无简介。"
         descriptionLabel.font = .systemFont(ofSize: 15)
         descriptionLabel.textColor = ShellTheme.primaryText
         descriptionLabel.numberOfLines = 0

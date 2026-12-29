@@ -83,7 +83,6 @@ final class AppleIDsViewController: UIViewController
     {
         case teams
         case add
-        case loginRoute
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -96,6 +95,7 @@ final class AppleIDsViewController: UIViewController
 
     /// Guards against starting a second re-sign-all while one is running.
     private var isResigningAll = false
+    private var didAutoProvision = false
 
     private lazy var tableView: UITableView = {
         let tableView = UITableView(frame: .zero, style: .insetGrouped)
@@ -132,6 +132,36 @@ final class AppleIDsViewController: UIViewController
     {
         super.viewWillAppear(animated)
         reload()
+        autoProvisionCertificateIfNeeded()
+    }
+
+    /// 已登录但无免费证书时自动申请并刷新显示，不用用户再点。
+    private func autoProvisionCertificateIfNeeded()
+    {
+        guard !didAutoProvision,
+              let row = teams.first(where: \.isActive),
+              AuthManager.shared.currentAppleID?.lowercased() == row.appleID.lowercased()
+        else { return }
+        if case .valid = row.certificateStatus { return }
+        didAutoProvision = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do
+            {
+                let team = try await AuthManager.shared.getAuthenticatedTeam()
+                guard team.identifier == row.teamIdentifier else { return }
+                let status = await AccountVerificationRow.verifyStatus(for: team)
+                if case .actionRequired = status
+                {
+                    await AccountVerificationRow.autoResolvePendingActions(for: status, team: team, presentingViewController: self)
+                }
+                self.reload()
+            }
+            catch
+            {
+                debugLog("[AppleIDsVC] Auto-provision failed: \(error)")
+            }
+        }
     }
 
     // MARK: - Data
@@ -548,6 +578,8 @@ final class AppleIDsViewController: UIViewController
                 ToastView(error: error).show(in: self.view)
             }
             self.reload()
+            self.didAutoProvision = false
+            self.autoProvisionCertificateIfNeeded()
             // Sign-in provisions the new team's certificate, so no local
             // certificate check is needed here (unlike the flag-flip
             // switch path, which only offers re-signing when a cached
@@ -813,7 +845,6 @@ extension AppleIDsViewController: UITableViewDataSource, UITableViewDelegate
         {
         case .teams: return teams.isEmpty ? 1 : teams.count
         case .add: return 1
-        case .loginRoute: return 1
         case .none: return 0
         }
     }
@@ -853,14 +884,6 @@ extension AppleIDsViewController: UITableViewDataSource, UITableViewDelegate
                 title: NSLocalizedString("Add Apple ID", comment: ""))
             return cell
 
-        case .loginRoute:
-            let cell = tableView.dequeueReusableCell(withIdentifier: SettingRowCell.reuseIdentifier, for: indexPath) as! SettingRowCell
-            cell.configureCardBackground(position: .single)
-            cell.configure(
-                iconSystemName: "arrow.triangle.branch", iconTint: ShellTheme.accentColor,
-                title: "登录线路",
-                value: UserDefaults.standard.useOnDeviceAnisette ? "本机验证" : "备用线路")
-            return cell
 
         case .none:
             return UITableViewCell()
@@ -883,9 +906,6 @@ extension AppleIDsViewController: UITableViewDataSource, UITableViewDelegate
             showActions(for: teams[indexPath.row], sourceView: cell)
         case .add:
             signIn()
-        case .loginRoute:
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            navigationController?.pushViewController(AnisetteSettingsViewController(), animated: true)
         case .none:
             break
         }

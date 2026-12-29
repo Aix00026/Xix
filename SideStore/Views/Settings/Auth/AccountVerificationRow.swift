@@ -193,7 +193,11 @@ extension AccountVerificationRow {
         }
     }
     
-    static func resolvePendingActions(for status: Status, team: ALTTeam, presentingViewController: UIViewController) async {
+    static func autoResolvePendingActions(for status: Status, team: ALTTeam, presentingViewController: UIViewController) async {
+        await resolvePendingActions(for: status, team: team, presentingViewController: presentingViewController, autoConfirm: true)
+    }
+
+    static func resolvePendingActions(for status: Status, team: ALTTeam, presentingViewController: UIViewController, autoConfirm: Bool = false) async {
         guard case .actionRequired(let certMissing, let deviceUnregistered) = status else { return }
         
         var pendingItems: [String] = []
@@ -214,7 +218,7 @@ extension AccountVerificationRow {
         let bulletList = pendingItems.map { "• \($0)" }.joined(separator: "\n")
         let message = String(format: NSLocalizedString("The following action(s) from sign-in are required to complete account setup:\n\n%@", comment: ""), bulletList)
         
-        let confirmed = await withCheckedContinuation { continuation in
+        let confirmed = autoConfirm ? true : await withCheckedContinuation { continuation in
             let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel) { _ in
                 continuation.resume(returning: false)

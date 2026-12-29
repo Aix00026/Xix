@@ -182,8 +182,22 @@ final class XixRemoteImageLoader
         inFlight[url] = [completion]
         lock.unlock()
 
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            let image = data.flatMap { UIImage(data: $0) }
+        // 图标多在 jsDelivr/GitHub，单线路常加载不出显示未知占位：
+        // 原址失败自动换镜像（jsDelivr <-> raw.githubusercontent）重试。
+        Task { [weak self] in
+            var image: UIImage?
+            for candidate in Self.candidateURLs(for: url)
+            {
+                var request = URLRequest(url: candidate, timeoutInterval: 10)
+                request.cachePolicy = .returnCacheDataElseLoad
+                if let (data, response) = try? await URLSession.shared.data(for: request),
+                   (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+                   let loaded = UIImage(data: data)
+                {
+                    image = loaded
+                    break
+                }
+            }
             guard let self else { return }
             if let image
             {
@@ -195,19 +209,75 @@ final class XixRemoteImageLoader
             DispatchQueue.main.async {
                 for callback in callbacks { callback(image) }
             }
-        }.resume()
+        }
+    }
+    static func candidateURLs(for url: URL) -> [URL]
+    {
+        var urls = [url]
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if url.host == "cdn.jsdelivr.net", parts.count >= 4, parts[0] == "gh"
+        {
+            // /gh/user/repo@ref/path -> raw.githubusercontent.com/user/repo/ref/path
+            let repoRef = parts[2].split(separator: "@", maxSplits: 1).map(String.init)
+            if repoRef.count == 2
+            {
+                let rest = parts.dropFirst(3).joined(separator: "/")
+                if let mirror = URL(string: "https://raw.githubusercontent.com/\(parts[1])/\(repoRef[0])/\(repoRef[1])/\(rest)")
+                {
+                    urls.append(mirror)
+                }
+            }
+        }
+        else if url.host == "raw.githubusercontent.com", parts.count >= 4
+        {
+            let rest = parts.dropFirst(3).joined(separator: "/")
+            if let mirror = URL(string: "https://cdn.jsdelivr.net/gh/\(parts[0])/\(parts[1])@\(parts[2])/\(rest)")
+            {
+                urls.append(mirror)
+            }
+        }
+        else if url.host == "github.com", parts.count >= 5, (parts[2] == "raw" || parts[2] == "blob")
+        {
+            let rest = parts.dropFirst(4).joined(separator: "/")
+            if let mirror = URL(string: "https://raw.githubusercontent.com/\(parts[0])/\(parts[1])/\(parts[3])/\(rest)")
+            {
+                urls.append(mirror)
+            }
+            if let mirror = URL(string: "https://cdn.jsdelivr.net/gh/\(parts[0])/\(parts[1])@\(parts[3])/\(rest)")
+            {
+                urls.append(mirror)
+            }
+        }
+        return urls
     }
 }
 
 /// 给图标视图挂远程图：先占位，回来后核对 URL 还对得上才换图，
 /// 避免列表复用时串图。`token` 由调用方存当前 URL。
 func xixSetRemoteIcon(_ imageView: UIImageView, url: URL?, placeholderSymbol: String,
-                      placeholderImage: UIImage? = nil)
+                      placeholderImage: UIImage? = nil, fallbackName: String? = nil)
 {
     imageView.layer.setValue(url, forKey: "xixIconURL")
-    imageView.image = placeholderImage ?? UIImage(systemName: placeholderSymbol)
+    // 图标加载不出时显示应用首字，不再一片未知占位。
+    let letterImage = fallbackName.flatMap { name -> UIImage? in
+        guard let first = name.trimmingCharacters(in: .whitespaces).first else { return nil }
+        let size = CGSize(width: 112, height: 112)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            XixSourceUI.blue.withAlphaComponent(0.15).setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            let text = String(first).uppercased() as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 52, weight: .bold),
+                .foregroundColor: XixSourceUI.blue,
+            ]
+            let textSize = text.size(withAttributes: attrs)
+            text.draw(at: CGPoint(x: (size.width - textSize.width) / 2,
+                                  y: (size.height - textSize.height) / 2), withAttributes: attrs)
+        }
+    }
+    imageView.image = placeholderImage ?? letterImage ?? UIImage(systemName: placeholderSymbol)
     imageView.tintColor = XixSourceUI.blue
-    imageView.contentMode = placeholderImage == nil ? .scaleAspectFit : .scaleAspectFill
+    imageView.contentMode = (placeholderImage == nil && letterImage == nil) ? .scaleAspectFit : .scaleAspectFill
     guard let url else { return }
     if let cached = XixRemoteImageLoader.shared.cachedImage(for: url)
     {
@@ -1038,7 +1108,7 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
                 let total = bytes.total > 0 ? bytes.total : (record.sizeBytes ?? 0)
                 let fraction = total > 0 ? min(1, Double(bytes.written) / Double(total)) : 0
                 let isPaused = XixFastDownloader.isPaused(bundleID: record.bundleIdentifier)
-                let detail: String
+                var detail: String
                 if total > 0
                 {
                     detail = (isPaused ? "已暂停 · " : "")
