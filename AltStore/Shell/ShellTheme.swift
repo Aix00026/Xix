@@ -12,7 +12,7 @@
 import UIKit
 
 /// Accent color choices offered by the Appearance & Theme screen.
-/// Violet (magenta) is the default and matches the reference design.
+/// Black is the default theme.
 enum ShellAccent: String, CaseIterable, Sendable
 {
     case violet
@@ -90,7 +90,7 @@ enum ShellTheme
         get
         {
             guard let rawValue = UserDefaults.standard.string(forKey: accentDefaultsKey),
-                  let accent = ShellAccent(rawValue: rawValue) else { return .blue }
+                  let accent = ShellAccent(rawValue: rawValue) else { return .black }
             return accent
         }
         set
