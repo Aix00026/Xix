@@ -482,6 +482,7 @@ final class XixPaidOTAInstaller: @unchecked Sendable
     private var ipaURL: URL?
     private var manifestData: Data?
     private var stopWorkItem: DispatchWorkItem?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     func install(ipaURL: URL, bundleIdentifier: String, version: String, title: String) async throws
     {
@@ -496,6 +497,10 @@ final class XixPaidOTAInstaller: @unchecked Sendable
         {
             throw OperationError.invalidParameters("OTA 安装链接生成失败")
         }
+        // 打开系统弹窗前先自测：本机能连上 manifest 才打开，
+        // 避免系统弹「无法连接 127.0.0.1」。
+        try await selfTest(port: port)
+        beginBackgroundKeepAlive()
         debugLog("[XixOTA] open itms-services manifest=\(manifestURL)")
         let opened: Bool = await withCheckedContinuation { cont in DispatchQueue.main.async { UIApplication.shared.open(url, options: [:]) { cont.resume(returning: $0) } } }
         // 给系统留足下载时间，10 分钟后关服务。
@@ -503,6 +508,47 @@ final class XixPaidOTAInstaller: @unchecked Sendable
         if !opened
         {
             throw OperationError.invalidParameters("系统安装弹窗没打开，请重试")
+        }
+    }
+
+    private func selfTest(port: UInt16) async throws
+    {
+        var lastError: Error?
+        for _ in 0..<10
+        {
+            do
+            {
+                let url = URL(string: "http://127.0.0.1:\(port)/manifest.plist")!
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 2
+                request.cachePolicy = .reloadIgnoringLocalCacheData
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, http.statusCode == 200, !data.isEmpty
+                {
+                    debugLog("[XixOTA] self-test ok port=\(port) bytes=\(data.count)")
+                    return
+                }
+                lastError = OperationError.invalidParameters("本地安装服务自测返回异常")
+            }
+            catch { lastError = error }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        throw OperationError.invalidParameters("本地安装服务没起来：\(lastError?.localizedDescription ?? "未知")，请重试")
+    }
+
+    private func beginBackgroundKeepAlive()
+    {
+        DispatchQueue.main.async {
+            if self.backgroundTask != .invalid
+            {
+                UIApplication.shared.endBackgroundTask(self.backgroundTask)
+            }
+            // 系统弹窗后 App 进后台，保活本地服务直到系统下完 IPA。
+            self.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "XixOTAInstall") { [weak self] in
+                guard let self, self.backgroundTask != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(self.backgroundTask)
+                self.backgroundTask = .invalid
+            }
         }
     }
 
@@ -518,6 +564,12 @@ final class XixPaidOTAInstaller: @unchecked Sendable
 
     private func stopLocked()
     {
+        if backgroundTask != .invalid
+        {
+            let task = backgroundTask
+            backgroundTask = .invalid
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
+        }
         listener?.cancel()
         listener = nil
         ipaURL = nil
@@ -532,9 +584,14 @@ final class XixPaidOTAInstaller: @unchecked Sendable
                 self.ipaURL = ipaURL
                 do
                 {
+                    // 必须明确绑 IPv4 127.0.0.1。只写 requiredInterfaceType=.loopback
+                    // 时监听可能落在 IPv6 ::1，系统连 127.0.0.1 直接被拒，
+                    // 表现为「无法连接 127.0.0.1」。
                     let parameters = NWParameters.tcp
-                    parameters.requiredInterfaceType = .loopback
-                    let listener = try NWListener(using: parameters, on: .any)
+                    parameters.allowLocalEndpointReuse = true
+                    parameters.requiredLocalEndpoint = NWEndpoint.hostPort(
+                        host: NWEndpoint.Host("127.0.0.1"), port: .any)
+                    let listener = try NWListener(using: parameters)
                     self.listener = listener
                     var resumed = false
                     listener.stateUpdateHandler = { state in
