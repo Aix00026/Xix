@@ -40,6 +40,9 @@ final class AppsViewController: UIViewController
     private var inFlightBundleIDs: [String] = []
     private var progressPopup: InstallProgressPopupViewController?
     private var progressPopupRetryPending = false
+    /// 正在安装的原 IPA（待安装项）：付费签名会改包名，进度通知带的是改后包名，
+    /// 弹窗按改后包名查不到原应用时，用这里的原名称/版本/图标显示（只影响显示）。
+    private var pendingInstallDisplayItem: PendingIPA?
 
     private let iconCache = NSCache<NSString, UIImage>()
     private let backgroundGradientLayer = CAGradientLayer()
@@ -519,11 +522,16 @@ final class AppsViewController: UIViewController
         {
             return (item.name, item.version, PendingIPAStore.shared.icon(for: item))
         }
-        if let app = installedApps.first(where: { $0.bundleIdentifier == bundleID })
+        if let app = installedApps.first(where: { $0.bundleIdentifier == bundleID || $0.resignedBundleIdentifier == bundleID })
         {
             let icon = iconCache.object(forKey: bundleID as NSString)
                 ?? PendingIPAStore.placeholderIcon(for: app.name)
             return (app.name, app.version, icon)
+        }
+        // 改包名后查不到：显示原 IPA 的名称、版本和图标，不显示改后包名。
+        if let item = pendingInstallDisplayItem
+        {
+            return (item.name, item.version, PendingIPAStore.shared.icon(for: item))
         }
         return (bundleID, nil, PendingIPAStore.placeholderIcon(for: bundleID))
     }
@@ -913,9 +921,11 @@ final class AppsViewController: UIViewController
         InstallAppDialog.present(ipaURL: ipaURL, from: self) { [weak self] in
             guard let self else { return }
             tableView.reloadData()
+            self.pendingInstallDisplayItem = item
             AppManager.shared.install(.url(ipaURL), presentingViewController: self) { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    self.pendingInstallDisplayItem = nil
                     self.tableView.reloadData()
                     switch result
                     {
@@ -1993,11 +2003,11 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
 
         if profiles.isEmpty
         {
-            stack.addArrangedSubview(Self.makeHint("暂无付费证书：在「我的 → 付费证书」导入自备 p12 + 描述文件后可在这里选。"))
+            stack.addArrangedSubview(Self.makeHint("没有内置付费证书，必须自己导入：在「我的 → 付费证书」导入 p12 + 描述文件后可在这里选。"))
         }
         for (offset, profile) in profiles.enumerated()
         {
-            let ready = ProfileManager.shared.isProfileReadyToSign(profile)
+            let ready = XixPaidSigning.isReady(profile)
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "zh_Hans_CN")
             formatter.dateFormat = "yyyy年M月d日"

@@ -73,10 +73,39 @@ enum XixPaidSigning
         ProfileManager.shared.getAllLocalProfiles()
     }
 
-    /// 可直接签名的描述文件：有匹配私钥证书且未过期。
+    /// 用户自己导入的配对证书：只认导入列表里的 p12。
+    /// 内置/嵌入证书（Xix 自身签名嵌入的 p12、活动证书）一律不算，
+    /// 没有内置付费证书，必须用户自己导入 p12 + 描述文件。
+    static func userImportedCertificate(for profile: ALTProvisioningProfile) -> ALTCertificate?
+    {
+        func clean(_ serial: String) -> String
+        {
+            var value = serial.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if value.hasPrefix("0X") { value.removeFirst(2) }
+            while value.hasPrefix("0") && value.count > 1 { value.removeFirst() }
+            return value
+        }
+        let imported = CertificateManager.shared.getAllLocalCertificates()
+        for profileCert in profile.certificates
+        {
+            if let cert = imported.first(where: { clean($0.serialNumber) == clean(profileCert.serialNumber) })
+            {
+                return cert
+            }
+        }
+        return nil
+    }
+
+    /// 付费描述文件是否可用：未过期 + 有用户自己导入的配对 p12。
+    static func isReady(_ profile: ALTProvisioningProfile) -> Bool
+    {
+        profile.expirationDate > Date() && userImportedCertificate(for: profile) != nil
+    }
+
+    /// 可直接签名的描述文件：有用户自己导入的匹配私钥证书且未过期。
     static func readyProfiles() -> [ALTProvisioningProfile]
     {
-        allProfiles().filter { ProfileManager.shared.isProfileReadyToSign($0) }
+        allProfiles().filter { isReady($0) }
     }
 
     /// 当前选定且仍就绪的付费描述文件；未选/已删/过期/丢私钥时返回 nil，
@@ -85,7 +114,7 @@ enum XixPaidSigning
     {
         guard isPaidModeSelected, let uuid = selectedProfileUUID,
               let profile = ProfileManager.shared.getProfile(uuid: uuid),
-              ProfileManager.shared.isProfileReadyToSign(profile)
+              isReady(profile)
         else { return nil }
         return profile
     }

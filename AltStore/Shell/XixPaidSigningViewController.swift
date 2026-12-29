@@ -82,7 +82,7 @@ final class XixPaidSigningViewController: UITableViewController
 
     private func isReady(_ profile: ALTProvisioningProfile) -> Bool
     {
-        ProfileManager.shared.isProfileReadyToSign(profile)
+        XixPaidSigning.isReady(profile)
     }
 
     /// 真校验可用才绿点：描述文件未过期 + 配对证书存在
@@ -90,7 +90,7 @@ final class XixPaidSigningViewController: UITableViewController
     private func isUsable(_ profile: ALTProvisioningProfile) -> Bool
     {
         guard profile.expirationDate > Date(),
-              let cert = ProfileManager.shared.getMatchingCertificate(for: profile),
+              let cert = XixPaidSigning.userImportedCertificate(for: profile),
               !cert.privateKey.isEmpty
         else { return false }
         return ProfileManager.shared.hasPrivateKey(for: cert.serialNumber, certData: cert.data)
@@ -144,8 +144,8 @@ final class XixPaidSigningViewController: UITableViewController
     private func statusText(for profile: ALTProvisioningProfile) -> String
     {
         if profile.expirationDate <= Date() { return "描述文件已过期" }
-        if ProfileManager.shared.getMatchingCertificate(for: profile) == nil {
-            return "缺少配对的 p12 私钥证书"
+        if XixPaidSigning.userImportedCertificate(for: profile) == nil {
+            return "缺少自己导入的配对 p12 私钥证书"
         }
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
@@ -195,7 +195,7 @@ final class XixPaidSigningViewController: UITableViewController
 
         case .paid where profiles.isEmpty:
             content.text = "还没有付费证书"
-            content.secondaryText = "在下面导入证书 zip 包，或 p12 + 描述文件"
+            content.secondaryText = "没有内置证书，必须自己导入：在下面导入证书 zip 包，或 p12 + 描述文件"
             cell.selectionStyle = .none
             content.textProperties.color = .secondaryLabel
 
