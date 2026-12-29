@@ -255,25 +255,42 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                 throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
             }
         } else {
-            // 分片上传：逐片读文件 PUT，进度 50→80 按已传字节推进
-            let handle = try FileHandle(forReadingFrom: ipaURL)
-            defer { try? handle.close() }
-            var uploaded: Int64 = 0
+            // 分片并行上传：最多 3 片同时传（原来逐片串行），进度 50→80 按已传字节推进
+            var urls: [URL] = []
             for urlString in uploadURLStrings {
-                guard let uploadURL = URL(string: urlString),
-                      let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty else {
-                    throw OperationError.invalidParameters("安装包读取失败，重新签名再试")
+                guard let uploadURL = URL(string: urlString) else {
+                    throw OperationError.invalidParameters("云端上传地址不对，稍后再试")
                 }
-                var uploadRequest = URLRequest(url: uploadURL)
-                uploadRequest.httpMethod = "PUT"
-                uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                let (_, uploadResponse) = try await URLSession.shared.upload(for: uploadRequest, from: chunk)
-                guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-                    throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
+                urls.append(uploadURL)
+            }
+            let config = URLSessionConfiguration.ephemeral
+            config.httpMaximumConnectionsPerHost = 6
+            config.timeoutIntervalForRequest = 120
+            let session = URLSession(configuration: config)
+            defer { session.finishTasksAndInvalidate() }
+            var uploaded: Int64 = 0
+            let maxConcurrent = 3
+            try await withThrowingTaskGroup(of: Int64.self) { group in
+                var nextIndex = 0
+                while nextIndex < min(maxConcurrent, urls.count) {
+                    let index = nextIndex
+                    nextIndex += 1
+                    group.addTask {
+                        try await Self.uploadChunk(session: session, ipaURL: ipaURL, index: index, chunkSize: chunkSize, uploadURL: urls[index])
+                    }
                 }
-                uploaded += Int64(chunk.count)
-                if size > 0 {
-                    self.setProgress(50 + 30 * uploaded / size)
+                while let done = try await group.next() {
+                    uploaded += done
+                    if size > 0 {
+                        self.setProgress(50 + 30 * uploaded / size)
+                    }
+                    if nextIndex < urls.count {
+                        let index = nextIndex
+                        nextIndex += 1
+                        group.addTask {
+                            try await Self.uploadChunk(session: session, ipaURL: ipaURL, index: index, chunkSize: chunkSize, uploadURL: urls[index])
+                        }
+                    }
                 }
             }
             guard uploaded == size else {
@@ -288,6 +305,32 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         let opened = await MainActor.run { UIApplication.shared.open(itmsURL) }
         // open 返回值在新系统上不可靠，不据此报错；系统会弹安装确认
         debugLog("[InstallAppOperation] HTTPS OTA manifest opened: \(opened)")
+    }
+
+    /// 上传单个分片：按偏移读文件 PUT，失败自动重试一次。返回本片字节数。
+    private static func uploadChunk(session: URLSession, ipaURL: URL, index: Int, chunkSize: Int, uploadURL: URL) async throws -> Int64 {
+        let handle = try FileHandle(forReadingFrom: ipaURL)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(index) * UInt64(chunkSize))
+        guard let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty else {
+            throw OperationError.invalidParameters("安装包读取失败，重新签名再试")
+        }
+        var lastError: Error?
+        for _ in 0..<2 {
+            do {
+                var uploadRequest = URLRequest(url: uploadURL)
+                uploadRequest.httpMethod = "PUT"
+                uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                let (_, uploadResponse) = try await session.upload(for: uploadRequest, from: chunk)
+                guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+                    throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
+                }
+                return Int64(chunk.count)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
     }
 
     private static func isDifferentSideStoreContainer(_ installedApp: InstalledApp, _ resignedAppBundle: ALTApplication) -> Bool {
