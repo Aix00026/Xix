@@ -185,7 +185,7 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         }
         
         // Phase 2: App installation
-        if context.xixPaidTeam != nil {
+        if context.isXixPaidSigning || context.overrideProvisioningProfile != nil {
             // Xix 付费证书：系统 OTA 弹窗安装，不走配对/回环/AFC。
             let ipaURL: URL
             if let existing = context.ipaURL, FileManager.default.fileExists(atPath: existing.path) {
@@ -487,7 +487,11 @@ final class XixPaidOTAInstaller: @unchecked Sendable
     {
         let port = try await startServer(ipaURL: ipaURL, bundleIdentifier: bundleIdentifier, version: version, title: title)
         let manifestURL = "http://127.0.0.1:\(port)/manifest.plist"
-        let encoded = manifestURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? manifestURL
+        // manifest 地址必须整体百分号编码，urlQueryAllowed 不编码 ://，
+        // 系统解析 itms-services 时会把地址截断、弹窗不出来。
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encoded = manifestURL.addingPercentEncoding(withAllowedCharacters: allowed) ?? manifestURL
         guard let url = URL(string: "itms-services://?action=download-manifest&url=\(encoded)") else
         {
             throw OperationError.invalidParameters("OTA 安装链接生成失败")
