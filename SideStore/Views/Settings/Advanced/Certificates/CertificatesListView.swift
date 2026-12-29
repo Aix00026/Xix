@@ -108,9 +108,9 @@ private struct CertGroupHeaderView: View {
             let localCount = viewModel.certificates.count
             if viewModel.hasFetchedRemote {
                 let remoteCount = viewModel.remoteSerials.count
-                return "Certificates \(localCount)(\(remoteCount)R)"
+                return "证书 \(localCount)（远程 \(remoteCount)）"
             } else {
-                return "Certificates \(localCount)"
+                return "证书 \(localCount)"
             }
         }
         return group.name

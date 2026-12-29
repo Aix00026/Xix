@@ -25,6 +25,7 @@ struct PairingFileManagementView: View {
     @State private var refreshTick = 0
     @State private var deviceUDID: String? = Keychain.shared.deviceUDID
     @State private var udidFetchFailed = false
+    @State private var udidErrorText: String? = nil
 
     /// 无线配对 = Remote Pairing 配对文件真实存在；电脑配对 = Lockdown
     /// 配对文件真实存在。没配过就是未配对，不写死。
@@ -217,8 +218,10 @@ struct PairingFileManagementView: View {
             do {
                 deviceUDID = try await PairingFileManager.shared.resolveUDID()
                 udidFetchFailed = false
+                udidErrorText = nil
             } catch {
                 udidFetchFailed = true
+                udidErrorText = error.localizedDescription
                 debugLog("[Pairing] fetch UDID for display failed: \(error)")
             }
         }
@@ -617,9 +620,14 @@ struct PairingFileManagementView: View {
                 Label(ConnectionConfig.shared.useLocalVPN ? "回环隧道已开启" : "回环隧道未开启",
                       systemImage: ConnectionConfig.shared.useLocalVPN ? "checkmark.circle.fill" : "xmark.circle")
                     .foregroundColor(ConnectionConfig.shared.useLocalVPN ? .green : Color.shellSecondaryText)
-                Text("UDID：\(deviceUDID ?? (udidFetchFailed ? "读取失败，点无线配对重新连接后再看" : (wirelessPaired || computerPaired ? "正在读取…" : "配对后显示")))")
+                Text("UDID：\(deviceUDID ?? (udidFetchFailed ? "读取失败" : (wirelessPaired || computerPaired ? "正在读取…" : "配对后显示")))")
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundColor(Color.shellSecondaryText)
+                if deviceUDID == nil, let udidErrorText {
+                    Text(udidErrorText)
+                        .font(.system(size: 12))
+                        .foregroundColor(.orange)
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)

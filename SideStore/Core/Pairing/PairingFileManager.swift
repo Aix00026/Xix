@@ -242,30 +242,46 @@ final class PairingFileManager: NSObject {
             return saved
         }
         let paired = hasPairingFile(for: .rppairing) || hasPairingFile(for: .lockdown)
-        do {
-            let udid = try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask { try await safeFetchUDID() }
-                group.addTask {
-                    try await Task.sleep(nanoseconds: 15_000_000_000)
-                    throw OperationError.unknownUDID(reason: "读取设备号超时")
+        // 诊断链：每一步结果都记下来，失败时整段显示，定位卡在哪。
+        var steps: [String] = []
+        steps.append("钥匙串缓存：无")
+        steps.append("电脑配对文件：\(hasPairingFile(for: .lockdown) ? "有（不带设备号或解析不到）" : "无")")
+        steps.append("无线配对文件：\(hasPairingFile(for: .rppairing) ? "有" : "无")")
+        steps.append("已保存设备 ID：无")
+        var lastError: Error?
+        for attempt in 1...3 {
+            do {
+                let udid = try await withThrowingTaskGroup(of: String.self) { group in
+                    group.addTask { try await safeFetchUDID() }
+                    group.addTask {
+                        try await Task.sleep(nanoseconds: 15_000_000_000)
+                        throw OperationError.unknownUDID(reason: "读取设备号超时（15 秒）")
+                    }
+                    guard let first = try await group.next() else {
+                        throw OperationError.unknownUDID(reason: "读取设备号失败")
+                    }
+                    group.cancelAll()
+                    return first
                 }
-                guard let first = try await group.next() else {
-                    throw OperationError.unknownUDID(reason: "读取设备号失败")
+                Keychain.shared.deviceUDID = udid
+                XixDeviceIDStore.deviceID = udid
+                return udid
+            } catch {
+                lastError = error
+                let ns = error as NSError
+                steps.append("运行时读取第 \(attempt) 次：失败（\(ns.domain) \(ns.code)）\(error.localizedDescription)")
+                if attempt < 3 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
                 }
-                group.cancelAll()
-                return first
             }
-            Keychain.shared.deviceUDID = udid
-            XixDeviceIDStore.deviceID = udid
-            return udid
-        } catch {
-            if paired {
-                throw OperationError.unknownUDID(
-                    reason: "已配对，但设备号没读出来：\(error.localizedDescription)。去「我的 → 设备」点无线配对重新连接后再试。")
-            }
-            throw OperationError.unknownUDID(
-                reason: "先配对设备。配对在「我的 → 设备」里。")
         }
+        let detail = steps.joined(separator: "\n")
+        if paired {
+            throw OperationError.unknownUDID(
+                reason: "已配对，但设备号没读出来。\n\(detail)\n去「我的 → 设备」点无线配对重新连接后再试。")
+        }
+        throw OperationError.unknownUDID(
+            reason: "先配对设备。配对在「我的 → 设备」里。\n\(detail)")
     }
 
     func deletePairingFile(for mode: PairingProtocol) {

@@ -97,6 +97,15 @@ final class FetchSourceOperation: BaseStandaloneOperation<StandaloneOperationCon
             let dataTask = self.session.dataTask(with: request) { (data, response, error) in
                 if let error = error {
                     continuation.resume(throwing: error)
+                } else if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+                    // 状态码错误（如专属源 token 过期 401）以前被当源数据
+                    // 解析，只报笼统失败。带状态码和服务端原文抛出。
+                    let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                    let snippet = String(body.prefix(300))
+                    continuation.resume(throwing: NSError(
+                        domain: "XixSourceHTTP", code: http.statusCode,
+                        userInfo: [NSLocalizedDescriptionKey:
+                            "服务器返回 \(http.statusCode)。\(snippet)"]))
                 } else if let data = data, let response = response {
                     continuation.resume(returning: (data, response))
                 } else {

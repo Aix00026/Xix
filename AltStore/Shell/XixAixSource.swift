@@ -115,6 +115,17 @@ enum XixAixSourceError: LocalizedError
 protocol XixSourceAdding
 {
     func addSource(url: URL, name: String) async throws
+    static func syncFailureText(_ error: Error) -> String
+    {
+        let ns = error as NSError
+        var text = "专属源同步失败（\(ns.domain) \(ns.code)）：\(error.localizedDescription)"
+        if ns.code == 401 || ns.code == 403
+        {
+            text += " 激活可能已过期，点右上钥匙重新输入卡密激活后再试。"
+        }
+        return text
+    }
+
     func removeSource(url: URL) async throws
 }
 
@@ -141,8 +152,37 @@ struct XixSourceAdder: XixSourceAdding
             throw XixAixSourceError.serverRejected(message: "还没激活，先输入源卡卡密激活。")
         }
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
-        let source = try await AppManager.shared.fetchSource(
-            sourceURL: stored.sourceURL, managedObjectContext: context)
+        let source: Source
+        do
+        {
+            source = try await AppManager.shared.fetchSource(
+                sourceURL: stored.sourceURL, managedObjectContext: context)
+        }
+        catch
+        {
+            // 网络类错误自动重试一次；仍失败带详细原因（域/码/原文），
+            // 不再只提示检查网络。401/403 多半激活过期，提示重新激活。
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain
+            {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                do
+                {
+                    source = try await AppManager.shared.fetchSource(
+                        sourceURL: stored.sourceURL, managedObjectContext: context)
+                }
+                catch
+                {
+                    throw XixAixSourceError.serverRejected(
+                        message: Self.syncFailureText(error))
+                }
+            }
+            else
+            {
+                throw XixAixSourceError.serverRejected(
+                    message: Self.syncFailureText(error))
+            }
+        }
         let count = try await context.performAsync { () -> Int in
             try context.save()
             return source.apps.count

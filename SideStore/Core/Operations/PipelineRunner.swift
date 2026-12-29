@@ -355,6 +355,21 @@ final class PipelineRunner: Sendable
         // FetchProvisioningProfilesOperation 走 override 分支，
         // 其余 Operation 经 context.xixSigningTeam() 取团队，
         // 无 Apple ID 登录也可签名（待真机验证）。
+        // 付费描述文件只覆盖固定 ID 且不覆盖原包名时，自动把目标
+        // Bundle ID 改成描述文件覆盖的 ID（customBundleIdentifier 机制
+        // 会改 Info.plist），源下载直签也走这里，不用用户手动改。
+        if let readyProfile = XixPaidSigning.selectedReadyProfile(),
+           !XixPaidSigning.profile(readyProfile, matches: context.targetBundleIdentifier),
+           !readyProfile.bundleIdentifier.contains("*")
+        {
+            switch operation {
+            case .install, .reinstall, .update:
+                context.customBundleIdentifier = readyProfile.bundleIdentifier
+                debugLog("[PipelineRunner] Xix paid signing: auto bundle ID -> \(readyProfile.bundleIdentifier)")
+            default:
+                break
+            }
+        }
         if let paidProfile = XixPaidSigning.selectedReadyProfile(matching: context.targetBundleIdentifier),
            let paidCertificate = ProfileManager.shared.getMatchingCertificate(for: paidProfile)
         {

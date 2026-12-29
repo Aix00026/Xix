@@ -92,7 +92,7 @@ final class AppsViewController: UIViewController
         button.setImage(UIImage(systemName: "plus"), for: .normal)
         button.setPreferredSymbolConfiguration(
             UIImage.SymbolConfiguration(pointSize: 20, weight: .bold), forImageIn: .normal)
-        button.tintColor = ShellTheme.accentColor
+        button.tintColor = ShellTheme.primaryText
         button.backgroundColor = ShellTheme.card
         button.layer.cornerRadius = 22
         button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
@@ -495,7 +495,7 @@ final class AppsViewController: UIViewController
 
     @objc private func applyTheme()
     {
-        addButton.tintColor = ShellTheme.accentColor
+        addButton.tintColor = ShellTheme.primaryText
         renewAllButton.configuration?.baseBackgroundColor = ShellTheme.accentBackground
         renewAllButton.configuration?.baseForegroundColor = ShellTheme.accentColor
         segmentedTabsView.applyTheme()
@@ -1765,7 +1765,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         bundleField.keyboardType = .asciiCapable
         Self.styleField(bundleField)
 
-        let bundleHint = Self.makeHint("改 Bundle ID 可以多开；付费证书的描述文件须覆盖新 ID。")
+        let bundleHint = Self.makeHint("改 Bundle ID 可以多开；付费证书描述文件只覆盖固定 ID 时会自动改成那个 ID 签名。")
 
         // 提高内存限制：自动开启 / 关闭（默认自动开启）
         let memoryKey = "xix.memoryLimitAuto.\(item.id)"
@@ -2134,7 +2134,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         guard let selectedIdentityIndex else { return }
 
         let newName = (nameField.text ?? "").trimmingCharacters(in: .whitespaces)
-        let newBundle = (bundleField.text ?? "").trimmingCharacters(in: .whitespaces)
+        var newBundle = (bundleField.text ?? "").trimmingCharacters(in: .whitespaces)
         guard !newName.isEmpty else
         {
             showAlert("App 名称不能为空。")
@@ -2154,10 +2154,12 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         else
         {
             let profile = profiles[selectedIdentityIndex - 1]
-            guard XixPaidSigning.profile(profile, matches: newBundle) else
+            if !XixPaidSigning.profile(profile, matches: newBundle)
             {
-                showAlert("所选描述文件不覆盖 Bundle ID「\(newBundle)」，请换描述文件或改回它覆盖的 ID。")
-                return
+                // 描述文件只覆盖固定 ID：自动把包名改成它覆盖的 ID 再签，
+                // 不拦下让用户手动改（通配描述文件不会走到这里）。
+                newBundle = profile.bundleIdentifier
+                bundleField.text = newBundle
             }
             identity = .paidProfile(profile)
         }

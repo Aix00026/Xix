@@ -161,13 +161,17 @@ final class SourcesViewController: UICollectionViewController
 
         let downloadButton = UIButton(type: .system)
         downloadButton.setImage(UIImage(systemName: "arrow.down.circle"), for: .normal)
-        downloadButton.tintColor = XixSourceUI.blue
+        downloadButton.tintColor = ShellTheme.primaryText
+        downloadButton.addTarget(self, action: #selector(capsuleButtonPressed(_:)), for: [.touchDown, .touchDragEnter])
+        downloadButton.addTarget(self, action: #selector(capsuleButtonReleased(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         downloadButton.accessibilityLabel = "下载中心"
         downloadButton.addTarget(self, action: #selector(openDownloadCenter), for: .touchUpInside)
 
         let addButton = UIButton(type: .system)
         addButton.setImage(UIImage(systemName: "plus"), for: .normal)
-        addButton.tintColor = XixSourceUI.blue
+        addButton.tintColor = ShellTheme.primaryText
+        addButton.addTarget(self, action: #selector(capsuleButtonPressed(_:)), for: [.touchDown, .touchDragEnter])
+        addButton.addTarget(self, action: #selector(capsuleButtonReleased(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         addButton.accessibilityLabel = "添加软件源"
         addButton.addTarget(self, action: #selector(addSourceTapped), for: .touchUpInside)
 
@@ -197,6 +201,9 @@ final class SourcesViewController: UICollectionViewController
         ])
         return capsule
     }
+    @objc private func capsuleButtonPressed(_ sender: UIButton) { sender.tintColor = ShellTheme.accentColor }
+    @objc private func capsuleButtonReleased(_ sender: UIButton) { sender.tintColor = ShellTheme.primaryText }
+
 
     @objc private func openDownloadCenter()
     {
@@ -1154,7 +1161,7 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
             UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), style: .plain,
                             target: self, action: #selector(refreshTapped)),
         ]
-        navigationItem.rightBarButtonItems?.forEach { $0.tintColor = XixSourceUI.blue }
+        navigationItem.rightBarButtonItems?.forEach { $0.tintColor = ShellTheme.primaryText }
 
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
