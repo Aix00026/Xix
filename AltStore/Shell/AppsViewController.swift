@@ -77,7 +77,7 @@ final class AppsViewController: UIViewController
 
     private lazy var tableView: UITableView = {
         let tableView = UITableView(frame: .zero, style: .insetGrouped)
-        tableView.backgroundColor = ShellTheme.background
+        tableView.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.07, green: 0.12, blue: 0.22, alpha: 1) : UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1) }
         tableView.separatorColor = ShellTheme.separator
         tableView.register(AppRowCell.self, forCellReuseIdentifier: AppRowCell.reuseIdentifier)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "EmptyCell")
@@ -135,7 +135,7 @@ final class AppsViewController: UIViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        view.backgroundColor = ShellTheme.background
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.07, green: 0.12, blue: 0.22, alpha: 1) : UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1) }
 
         // 顶部不放单独的 Xix 导航标题：Xix 字直接叠在圣诞头图上，
         // 圣诞帽戴在字上、帽字一体（帽子由 XixChristmasHeaderView 自绘，
@@ -163,8 +163,8 @@ final class AppsViewController: UIViewController
 
         let xixTitleLabel = UILabel()
         xixTitleLabel.text = "Xix"
-        xixTitleLabel.font = .systemFont(ofSize: 40, weight: .bold)
-        xixTitleLabel.textColor = ShellTheme.primaryText
+        xixTitleLabel.font = .systemFont(ofSize: 42, weight: .black)
+        xixTitleLabel.textColor = UIColor { $0.userInterfaceStyle == .dark ? .white : .black }
         xixTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         christmasHeader.addSubview(xixTitleLabel)
         NSLayoutConstraint.activate([
