@@ -169,7 +169,7 @@ class CertificatesViewModel: ObservableObject {
     }
     
     @discardableResult
-    func saveLocalCertificate(_ cert: ALTCertificate) -> Bool {
+    func saveLocalCertificate(_ cert: ALTCertificate, originalP12Data: Data? = nil, originalPassword: String? = nil) -> Bool {
         var cert = cert
         if let existing = self.certificates.first(where: { $0.serialNumber == cert.serialNumber }) {
             if cert.machineName == nil { cert.machineName = existing.machineName }
@@ -192,7 +192,7 @@ class CertificatesViewModel: ObservableObject {
             if cert.serialNumDecimal == nil { cert.serialNumDecimal = existing.serialNumDecimal }
             if cert.sourceEndpoint == nil { cert.sourceEndpoint = existing.sourceEndpoint }
         }
-        return CertificateManager.shared.saveCertificate(cert)
+        return CertificateManager.shared.saveCertificate(cert, originalP12Data: originalP12Data, originalPassword: originalPassword)
     }
     
     func deleteLocalCertificate(serialNumber: String) {
@@ -286,19 +286,11 @@ class CertificatesViewModel: ObservableObject {
                 expanded.append(local)
             }
         }
-        // 密码文件（密码.txt / password.txt 等）先读，p12 免手输。
-        // 常见写法有「密码：123456」「password: 123456」或整文件只有
-        // 密码一行，都要能认出来，不能把整段文字当密码。
+        // 证书有密码时弹窗让用户自己输入，不自动读密码文件、不免手输。
         for url in expanded where ["txt", ""].contains(url.pathExtension.lowercased()) {
             let name = url.lastPathComponent.lowercased()
             if name.contains("密码") || name.contains("password") || name.contains("pass") {
-                if let text = try? String(contentsOf: url, encoding: .utf8),
-                   let pwd = Self.parsePasswordText(text) {
-                    self.lastUsedPassword = pwd
-                    logImport("\(url.lastPathComponent)：已读到密码文件（不显示密码）")
-                } else {
-                    logImport("\(url.lastPathComponent)：密码文件读不出密码")
-                }
+                logImport("\(url.lastPathComponent)：密码文件不自动读取，导入时请自己输入密码")
             }
         }
         let importable = expanded.filter {
@@ -375,41 +367,13 @@ class CertificatesViewModel: ObservableObject {
         }
         
         if isP12 {
-            if !lastUsedPassword.isEmpty {
-                do {
-                    let altCert = try ALTCertificate(p12Data: certData, password: lastUsedPassword)
-                    if isDuplicate(cert: altCert, importedSerials: importedSerialsThisBatch) {
-                        failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
-                        importFailedCount += 1
-                    } else {
-                        if saveLocalCertificate(altCert) {
-                            recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
-                        } else {
-                            failedImportsList.append("\(pending.filename)：保存到钥匙串失败")
-                            importFailedCount += 1
-                        }
-                    }
-                    currentImportIndex += 1
-                    processNextImport()
-                    return
-                } catch ALTCertificateError.decryptionFailed {
-                } catch {
-                    logImport("\(pending.filename)：导入失败，\(Self.errorText(error))")
-                    failedImportsList.append("\(pending.filename)：导入失败（\(Self.errorText(error))）")
-                    importFailedCount += 1
-                    currentImportIndex += 1
-                    processNextImport()
-                    return
-                }
-            }
-            
             do {
                 let altCert = try ALTCertificate(p12Data: certData)
                 if isDuplicate(cert: altCert, importedSerials: importedSerialsThisBatch) {
                     failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                     importFailedCount += 1
                 } else {
-                    if saveLocalCertificate(altCert) {
+                    if saveLocalCertificate(altCert, originalP12Data: certData, originalPassword: "") {
                         recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
                     } else {
                         failedImportsList.append("\(pending.filename)：保存到钥匙串失败")
@@ -463,14 +427,13 @@ class CertificatesViewModel: ObservableObject {
                 failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                 importFailedCount += 1
             } else {
-                if saveLocalCertificate(altCert) {
+                if saveLocalCertificate(altCert, originalP12Data: certData, originalPassword: importPasswordInput) {
                     recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
                 } else {
                     failedImportsList.append("\(pending.filename)：保存到钥匙串失败")
                     importFailedCount += 1
                 }
             }
-            self.lastUsedPassword = importPasswordInput
             self.showPasswordPromptForImport = false
             currentImportIndex += 1
             processNextImport()

@@ -127,7 +127,8 @@ public final class CertificateManager: @unchecked Sendable {
     }
 
     public func getPassword(for serialNumber: String) -> String? {
-        return serialNumber
+        // 用户自己输入并存钥匙串的原密码优先；旧证书是序列号重加密，兜底序列号
+        return Keychain.shared[certificatePasswordSerial: serialNumber] ?? serialNumber
     }
 
     /// Sets active signing certificate in memory cache, encrypts and persists to Keychain.
@@ -173,13 +174,19 @@ public final class CertificateManager: @unchecked Sendable {
     }
 
     @discardableResult
-    public func saveCertificate(_ cert: ALTCertificate) -> Bool {
+    public func saveCertificate(_ cert: ALTCertificate, originalP12Data: Data? = nil, originalPassword: String? = nil) -> Bool {
         debugLog("[CertificateManager] saveCertificate started for serial: \(cert.serialNumber)")
         defer { debugLog("[CertificateManager] saveCertificate completed for serial: \(cert.serialNumber)") }
         
         do {
-            let password = getPassword(for: cert)
-            let p12Data = try Self.convert(cert, password: password)
+            // 有原 p12 时原样存（密码为用户自己输入的那个，另存钥匙串）；
+            // 没有时按旧方式用序列号重加密。
+            let p12Data: Data
+            if let originalP12Data {
+                p12Data = originalP12Data
+            } else {
+                p12Data = try Self.convert(cert, password: cert.serialNumber)
+            }
             debugLog("[CertificateManager] p12Data generated, size: \(p12Data.count)")
             Keychain.shared[certificateSerial: cert.serialNumber] = p12Data
             // 回读验证：以前导出失败只打日志、照样登记序列号，
@@ -189,6 +196,7 @@ public final class CertificateManager: @unchecked Sendable {
                 return false
             }
             backupCertificateData(p12Data, serialNumber: cert.serialNumber)
+            Keychain.shared[certificatePasswordSerial: cert.serialNumber] = originalPassword
             debugLog("[CertificateManager] Successfully saved p12 to keychain")
         } catch {
             debugLog("[CertificateManager] Failed to export/save p12 to keychain: \(error)")
@@ -229,6 +237,7 @@ public final class CertificateManager: @unchecked Sendable {
                 Keychain.shared[certificateSerial: x509.serialNumber] = derData
                 if replacingPrivateKey {
                     removeCertificateBackup(serialNumber: x509.serialNumber)
+                    Keychain.shared[certificatePasswordSerial: x509.serialNumber] = nil
                 }
                 debugLog("[CertificateManager] Successfully saved der to keychain")
             }
@@ -338,6 +347,7 @@ public final class CertificateManager: @unchecked Sendable {
             clearActiveCertificate()
         }
         Keychain.shared[certificateSerial: serialNumber] = nil
+        Keychain.shared[certificatePasswordSerial: serialNumber] = nil
         removeCertificateBackup(serialNumber: serialNumber)
         setCertificateMetadata(nil, for: serialNumber)
         var serials = getImportedCertificateSerials()

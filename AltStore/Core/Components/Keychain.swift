@@ -98,6 +98,18 @@ public class Keychain
         }
     }
     
+    /// 用户导入证书时自己输入的 p12 密码，按序列号存钥匙串持久化。
+    public subscript(certificatePasswordSerial serial: String) -> String? {
+        get { try? self.keychain.getString("importedCertPassword_" + serial) }
+        set {
+            if let password = newValue {
+                try? self.keychain.set(password, key: "importedCertPassword_" + serial)
+            } else {
+                try? self.keychain.remove("importedCertPassword_" + serial)
+            }
+        }
+    }
+
     private init()
     {
         self.migrateLegacyKeychainItems()
