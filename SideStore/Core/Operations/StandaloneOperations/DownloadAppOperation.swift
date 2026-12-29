@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 import SideSign
 
 final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationContext, ALTApplication>, @unchecked Sendable {
+    var backgroundCompletionHandler: (() -> Void)?
     private(set) var app: AppProtocol
 
     private let appName: String

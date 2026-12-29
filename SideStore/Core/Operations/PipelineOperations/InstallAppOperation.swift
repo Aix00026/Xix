@@ -493,7 +493,7 @@ final class XixPaidOTAInstaller: @unchecked Sendable
             throw OperationError.invalidParameters("OTA 安装链接生成失败")
         }
         debugLog("[XixOTA] open itms-services manifest=\(manifestURL)")
-        let opened = await MainActor.run { UIApplication.shared.open(url) }
+        let opened: Bool = await withCheckedContinuation { cont in DispatchQueue.main.async { UIApplication.shared.open(url, options: [:]) { cont.resume(returning: $0) } } }
         // 给系统留足下载时间，10 分钟后关服务。
         scheduleStop(after: 600)
         if !opened

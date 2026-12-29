@@ -336,7 +336,7 @@ private extension ShellAuthenticationViewController
         Task { @MainActor [weak self] in
             // 只在第一轮准备线路；后续轮次已由失败分支换好线路，
             // 这里再 preflight 会把线路重置回第一条、永远轮换不出去。
-            if self.attemptCount == 1
+            if self?.attemptCount == 1
             {
                 await XixLoginRoute.preflight()
             }

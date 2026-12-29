@@ -148,15 +148,17 @@ final class PipelineRunner: Sendable
         // 只有 Apple ID 签名才走配对隧道。
         if XixPaidSigning.selectedReadyProfile() != nil {
             debugLog("[PipelineRunner] Xix paid signing: skip minimuxer/pairing, OTA install")
-        } else do {
+        } else {
+          do {
             try await ensureMinimuxerReady()
-        } catch let opError as OperationError {
+          } catch let opError as OperationError {
             group.error = opError
             for operation in operations {
                 let elapsed = CFAbsoluteTimeGetCurrent() - group.operationStartTime
                 operation.logSummary(status: "FAILED", elapsed: elapsed, error: opError)
             }
             throw opError
+          }
         }
         
         group.progress.totalUnitCount = Int64(operations.count * 100)
