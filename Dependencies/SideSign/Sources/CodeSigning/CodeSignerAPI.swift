@@ -85,7 +85,7 @@ public struct AppBundleSigner: CodeSignerAPI, Sendable {
                     return p
                 }
             }
-            return profiles.first
+            return nil // 无精确/通配覆盖就报错，禁止拿第一个描述文件硬签
         }
 
         var entitlementsByURL: [URL: String] = [:]

@@ -257,7 +257,7 @@ final class PipelineRunner: Sendable
         case .install, .reinstall, .update:
             // 通配派生唯一 ID、固定改成固定 ID，都能走付费 OTA。
             return true
-        case .refresh(let app), .resign(let app, _):
+        case .resign(let app, _):
             let ids = [app.bundleIdentifier, app.customBundleIdentifier, app.resignedBundleIdentifier].compactMap { $0 }
             return ids.contains { XixPaidSigning.profile(readyProfile, matches: $0) }
         default:
@@ -398,7 +398,11 @@ final class PipelineRunner: Sendable
             }
             let existingIDs = [context.bundleIdentifier, context.customBundleIdentifier,
                                context.installedApp?.resignedBundleIdentifier].compactMap { $0 }
-            let isPaidRefresh = !isInstallFamily && existingIDs.contains {
+            // 只有 resign 可走付费重签；refresh/activate/backup 等注入付费
+            // 身份会假续签 ID 应用（通配覆盖一切）或时序错乱，一律不注入。
+            let isResign: Bool
+            if case .resign = operation { isResign = true } else { isResign = false }
+            let isPaidRefresh = isResign && existingIDs.contains {
                 XixPaidSigning.profile(readyProfile, matches: $0)
             }
             if isInstallFamily || isPaidRefresh
@@ -438,8 +442,11 @@ final class PipelineRunner: Sendable
                         guard confirmed else { throw OperationError.cancelled }
                     }
                 }
+                guard let paidCertificate = XixPaidSigning.userImportedCertificate(for: readyProfile) else {
+                    throw OperationError.invalidParameters("付费描述文件没有用户导入的配对证书，已停止签名。重新导入 p12 再签。")
+                }
                 context.customBundleIdentifier = target
-                if let paidCertificate = ProfileManager.shared.getMatchingCertificate(for: readyProfile)
+                if true
                 {
                     context.overrideProvisioningProfile = readyProfile
                     context.overrideSigningCertificate = paidCertificate

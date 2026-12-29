@@ -47,10 +47,13 @@ final class CacheResignedMetadataOperation: BasePipelineOperation<InstallAppOper
         let profilesDirectory = app.directoryURL.appendingPathComponent("ProvisioningProfiles")
         try FileManager.default.createDirectory(at: profilesDirectory, withIntermediateDirectories: true, attributes: nil)
         
-        let validProfileIDs = Set(profiles.keys)
+        // 缓存键统一 resigned ID（profile 精确包名），与读取侧一致；
+        // 按 target 存 ID 签永远读不到（resigned 多团队后缀）。
+        let validProfileIDs = Set(profiles.values.map { $0.bundleIdentifier })
         cleanupStaleFiles(in: profilesDirectory, matchingExtension: "mobileprovision", validIDs: validProfileIDs, description: "profile")
         
-        for (targetID, profile) in profiles {
+        for (_, profile) in profiles {
+            let targetID = profile.bundleIdentifier
             let fileURL = profilesDirectory.appendingPathComponent("\(targetID).mobileprovision")
             try profile.data.write(to: fileURL, options: .atomic)
             debugLog("[CacheResignedMetadataOperation] Cached provisioning profile for \(targetID) to \(fileURL.path)")
@@ -82,12 +85,13 @@ final class CacheResignedMetadataOperation: BasePipelineOperation<InstallAppOper
         let entitlementsDirectory = app.directoryURL.appendingPathComponent("Entitlements")
         try FileManager.default.createDirectory(at: entitlementsDirectory, withIntermediateDirectories: true, attributes: nil)
         
-        let validEntitlementIDs = Set(profiles.keys)
+        let validEntitlementIDs = Set(profiles.values.map { $0.bundleIdentifier })
         cleanupStaleFiles(in: entitlementsDirectory, matchingExtension: "plist", validIDs: validEntitlementIDs, description: "Entitlements")
         
-        for (resignedID, profile) in profiles {
+        for (key, profile) in profiles {
+            let resignedID = profile.bundleIdentifier
             let fileURL = entitlementsDirectory.appendingPathComponent("\(resignedID).plist")
-            let entitlements = self.context.customEntitlementsByBundleID[resignedID] ?? profile.entitlements
+            let entitlements = self.context.customEntitlementsByBundleID[key] ?? profile.entitlements
             
             if let plistData = try? PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0) {
                 try? plistData.write(to: fileURL, options: .atomic)

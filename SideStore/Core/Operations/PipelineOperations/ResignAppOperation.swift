@@ -141,8 +141,18 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         // 付费：派生目标 ID（通配模式不能写进应用，扩展也各用派生 ID）。
         // Apple ID：描述文件的精确 App ID（目标包名.团队ID，扩展同理），
         // 与签名器按包名匹配描述文件、系统校验 application-identifier 一致。
-        let newBundleID = appexBundleIds[identifier]
+        var newBundleID = appexBundleIds[identifier]
             ?? (context.isXixPaidSigning ? identifier : profile.bundleIdentifier)
+        // ID 签 useMainProfile 扩展：扩展 ID 必须以主 resigned ID 为前缀
+        // （目标.团队ID.扩展后缀），不能写成主包名或原扩展 ID。
+        if !context.isXixPaidSigning, context.useMainProfile,
+           identifier != context.targetBundleIdentifier,
+           identifier.hasPrefix(context.targetBundleIdentifier + ".") {
+            newBundleID = profile.bundleIdentifier + String(identifier.dropFirst(context.targetBundleIdentifier.count))
+        }
+        guard !newBundleID.contains("*") else {
+            throw OperationError.invalidParameters("描述文件通配模式不能当真实包名写入应用：\(newBundleID)")
+        }
         infoDictionary[kCFBundleIdentifierKey as String] = newBundleID
 
         // Fix-up BGTaskScheduler identifiers so they stay under the new bundle ID.

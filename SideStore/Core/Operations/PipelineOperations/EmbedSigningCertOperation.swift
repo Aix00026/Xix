@@ -19,6 +19,13 @@ final class EmbedSigningCertOperation: BasePipelineOperation<InstallAppOperation
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         
+        // Xix: 私钥绝不嵌入普通应用（付费 p12 随 OTA 上传云端等于泄私钥，
+        // 密码又是公开的序列号）。只有 Xix 自身重签才需要嵌入证书续命。
+        guard self.context.targetAppBundle?.isAltStoreApp == true else {
+            debugLog("[EmbedSigningCertOperation] Skipping embed for non-Xix app.")
+            self.setProgress(100)
+            return
+        }
         // 1. Resolve the certificate used for signing this app
         guard let cert = self.context.targetSigningCertificate else
         {

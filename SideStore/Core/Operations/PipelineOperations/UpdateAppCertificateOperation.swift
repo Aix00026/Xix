@@ -22,8 +22,20 @@ final class UpdateAppCertificateOperation: BasePipelineOperation<InstallAppOpera
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         
+        // Xix: 付费管线身份已由 PipelineRunner 成套注入，这里不得再单独
+        // 换描述文件/证书；ID 模式下 assigned 的付费描述文件（通配或
+        // 有用户导入配对证书）不得复活成杂交管线（通配模式会被写进包名）。
+        if self.context.isXixPaidSigning {
+            self.setProgress(100)
+            return
+        }
         let targetBundleID = self.context.installedApp?.bundleIdentifier ?? self.context.targetBundleIdentifier
-        let profileToUse = self.context.overrideProvisioningProfile ?? ProfileManager.shared.getAssignedProfile(for: targetBundleID)
+        var profileToUse = self.context.overrideProvisioningProfile ?? ProfileManager.shared.getAssignedProfile(for: targetBundleID)
+        if let candidate = profileToUse,
+           XixPaidSigning.isWildcardProfile(candidate) || XixPaidSigning.userImportedCertificate(for: candidate) != nil {
+            debugLog("[UpdateAppCertificateOperation] Ignoring assigned paid profile in Apple ID mode: '\(candidate.name)'")
+            profileToUse = nil
+        }
 
         if let assignedProfile = profileToUse {
             debugLog("[UpdateAppCertificateOperation] Target bundle '\(targetBundleID)' using assigned profile: '\(assignedProfile.name)' (\(assignedProfile.uuid))")
