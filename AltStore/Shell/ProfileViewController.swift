@@ -45,7 +45,12 @@ final class ProfileViewController: UIViewController
 
     private enum SigningRow: Int, CaseIterable { case device, appleIDs, certificate }
     private enum ReminderRow: Int, CaseIterable { case toggle, nextReminder }
-    private enum ManageRow: Int, CaseIterable { case autoUpdate, appearance, storage, location }
+    private enum ManageRow: Int, CaseIterable
+    {
+        case autoUpdate, appearance, storage, location
+        // 虚拟定位入口先隐藏，功能代码保留，恢复时把 .location 加回即可。
+        static var allCases: [ManageRow] { [.autoUpdate, .appearance, .storage] }
+    }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
     private enum DiagnosticsRow: Int, CaseIterable { case log }
     private enum AboutRow: Int, CaseIterable { case about }
@@ -348,7 +353,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
             {
             case .toggle:
                 cell.configureToggle(
-                    iconSystemName: "bell.badge", iconTint: ShellTheme.reminderOrange,
+                    iconSystemName: "bell.badge", iconTint: accent,
                     title: NSLocalizedString("Remind 24 Hours Before", comment: ""),
                     isOn: ShellTheme.isExpiryReminderEnabled,
                     onToggleChanged: { [weak self] isOn in
@@ -356,7 +361,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     })
             case .nextReminder:
                 cell.configureInfo(
-                    iconSystemName: "clock", iconTint: ShellTheme.reminderOrange,
+                    iconSystemName: "clock", iconTint: accent,
                     title: NSLocalizedString("Next Reminder", comment: ""),
                     value: nextReminderText)
             case .none:
@@ -402,7 +407,7 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     title: NSLocalizedString("Join Community", comment: ""))
             case .support:
                 cell.configure(
-                    iconSystemName: "heart", iconTint: ShellTheme.supportRed,
+                    iconSystemName: "heart", iconTint: accent,
                     title: NSLocalizedString("Support Xix", comment: ""))
             case .none:
                 break

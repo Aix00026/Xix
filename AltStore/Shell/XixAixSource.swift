@@ -227,9 +227,20 @@ enum XixAixSourceStore
 
     static var isActivated: Bool { load() != nil }
 
+    /// 激活记录还在但已过期：界面要显示已过期，点获取走续费，
+    /// 不能当已激活去同步专属源吃 401。
+    static var isExpired: Bool
+    {
+        guard let expiresAt = load()?.expiresAt else { return false }
+        return expiresAt < Date()
+    }
+
+    static var isActivatedValid: Bool { isActivated && !isExpired }
+
     static var displayText: String
     {
         guard let stored = load() else { return "未激活" }
+        if isExpired { return "已过期 · \(stored.cardSuffix)" }
         return "已激活 · \(stored.cardSuffix)"
     }
 

@@ -49,6 +49,8 @@ final class SourcesViewController: UICollectionViewController
     }()
     private var aixIconURL: URL? = UserDefaults.standard.string(forKey: "xix.aixPreviewIconURL")
         .flatMap { URL(string: $0) }
+    private var aixSummaryFailed = false
+    private var lastSummaryLoad: Date?
 
     private enum Row
     {
@@ -145,6 +147,11 @@ final class SourcesViewController: UICollectionViewController
         super.viewWillAppear(animated)
         // 激活状态 / 源列表可能在详情页变过，回来刷新一遍。
         self.update()
+        // 应用数 / 图标也跟着更新（60 秒内不重复拉，避免切页刷网络）。
+        if lastSummaryLoad.map({ Date().timeIntervalSince($0) > 60 }) ?? true
+        {
+            loadAixSummary()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool)
@@ -253,7 +260,14 @@ final class SourcesViewController: UICollectionViewController
     {
         let query = searchQuery.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return true }
-        return XixSourceUI.matches(query: query, texts: ["Aix", "软件源", "内置源"])
+        if XixSourceUI.matches(query: query, texts: ["Aix", "软件源", "内置源"])
+        {
+            return true
+        }
+        // 搜索框写的是「搜索应用或软件源」：Aix 里的应用名也要能搜到，
+        // 用上次进详情时缓存的名称+简介匹配，命中就露出 Aix 行。
+        let names = UserDefaults.standard.stringArray(forKey: "xix.aixPreviewNames") ?? []
+        return names.contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
     private func sourceMatchesSearch(_ source: Source) -> Bool
@@ -277,8 +291,16 @@ final class SourcesViewController: UICollectionViewController
     /// 拉 preview 拿 Aix 的应用数与图标（未激活也能显示真实数量）。
     private func loadAixSummary()
     {
+        lastSummaryLoad = Date()
         Task { @MainActor in
-            guard let summary = try? await XixAixPreviewLoader.loadSummary() else { return }
+            guard let summary = try? await XixAixPreviewLoader.loadSummary() else
+            {
+                // 拉不到别永远「加载中…」：没缓存时副行明说点开重试。
+                self.aixSummaryFailed = true
+                self.update()
+                return
+            }
+            self.aixSummaryFailed = false
             self.aixAppCount = summary.appCount
             self.aixIconURL = summary.iconURL
             UserDefaults.standard.set(summary.appCount, forKey: "xix.aixPreviewCount")
@@ -302,6 +324,12 @@ extension SourcesViewController: UISearchResultsUpdating
 
 extension SourcesViewController: UITableViewDataSource, UITableViewDelegate
 {
+    func numberOfSections(in tableView: UITableView) -> Int
+    {
+        // 搜不到时整段隐藏，不留一个孤零零的「我的应用源」标题。
+        rows.isEmpty ? 0 : 1
+    }
+
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
     {
         rows.count
@@ -335,13 +363,15 @@ extension SourcesViewController: UITableViewDataSource, UITableViewDelegate
         switch rows[indexPath.row]
         {
         case .aix:
-            let activated = XixAixSourceStore.isActivated
-            let countText = aixAppCount.map { "\($0) 个应用" } ?? "加载中…"
+            let activated = XixAixSourceStore.isActivatedValid
+            let expired = XixAixSourceStore.isExpired
+            let countText = aixAppCount.map { "\($0) 个应用" }
+                ?? (aixSummaryFailed ? "加载失败，点开重试" : "加载中…")
             cell.configure(
                 name: "Aix",
                 subtitle: "\(countText) · 内置源",
                 iconURL: aixIconURL,
-                pillText: activated ? "已激活" : "未激活",
+                pillText: expired ? "已过期" : (activated ? "已激活" : "未激活"),
                 pillHighlighted: activated,
                 placeholderImage: XixEmbeddedIcons.aix)
         case .source(let source):
@@ -960,21 +990,42 @@ enum XixAixPreviewLoader
         let apps: [CountOnly]
     }
 
+    private static func fetchData() async throws -> Data
+    {
+        var request = URLRequest(url: previewURL, timeoutInterval: 20)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: request)
+        // 404/5xx 的 HTML 页不能拿去解码装成「检查网络」。
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode)
+        {
+            throw NSError(domain: "XixAixPreview", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "源数据拉取失败（HTTP \(http.statusCode)），稍后再试。"])
+        }
+        return data
+    }
+
     static func loadSummary() async throws -> Summary
     {
-        var request = URLRequest(url: previewURL)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let data = try await fetchData()
         let response = try JSONDecoder().decode(SummaryResponse.self, from: data)
+        guard !response.apps.isEmpty else
+        {
+            throw NSError(domain: "XixAixPreview", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "源数据为空，稍后再试。"])
+        }
         return Summary(appCount: response.apps.count, iconURL: response.iconURL)
     }
 
     static func load() async throws -> XixAixPreviewResponse
     {
-        var request = URLRequest(url: previewURL)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, _) = try await URLSession.shared.data(for: request)
-        return try JSONDecoder().decode(XixAixPreviewResponse.self, from: data)
+        let data = try await fetchData()
+        let response = try JSONDecoder().decode(XixAixPreviewResponse.self, from: data)
+        guard !response.apps.isEmpty else
+        {
+            throw NSError(domain: "XixAixPreview", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "源数据为空，稍后再试。"])
+        }
+        return response
     }
 
     /// preview 里日期有 ISO8601（带 Z）和 yyyy-MM-dd 两种写法。
@@ -1022,32 +1073,48 @@ struct XixAixAppItem
         self.versionDate = XixAixPreviewLoader.parseDate(app.latestVersion?.date)
 
         let category = (app.category ?? "").lowercased()
-        let haystack = [app.name, app.subtitle ?? "", app.localizedDescription ?? "",
-                        app.bundleIdentifier ?? "", app.developerName ?? ""]
-            .joined(separator: " ").lowercased()
-        func containsAny(_ keywords: [String]) -> Bool
-        {
-            keywords.contains { haystack.contains($0) }
-        }
 
-        // 先用 preview 的 category 字段，没有对应字段的分类（插件 /
-        // GitHub）再按名称与简介关键词归类。优先级：插件 > 游戏 >
-        // 影音 > 工具 > 应用，避免简介里一句「工具」把影音应用带偏。
-        if containsAny(["插件", "tweak", "注入", "hook", "越狱", "jailbreak", "trollstore", "巨魔"])
+        // 分类以 preview 的 category 为准；关键词只兜底 other/未知类，
+        // 且只看名称+简介——简介里「无越狱/插件化」曾把音乐、影音
+        // 应用大批误分进插件（40 个里大半是误报）。
+        let shortText = [app.name, app.subtitle ?? ""].joined(separator: " ").lowercased()
+        func shortContainsAny(_ keywords: [String]) -> Bool
+        {
+            keywords.contains { shortText.contains($0) }
+        }
+        let isPlugin = (shortText.contains("插件") && !shortText.contains("插件化"))
+            || shortContainsAny(["tweak", "注入插件"])
+        if isPlugin
         {
             self.bucket = .plugin
         }
-        else if category == "games" || containsAny(["游戏", "模拟器", "emulator"])
+        else if category == "games"
         {
             self.bucket = .game
         }
         else if ["entertainment", "photo-video", "music", "video"].contains(category)
-            || containsAny(["视频", "音乐", "播放", "影音", "电视", "直播", "电台", "音频", "漫画", "iptv", "movie", "player"])
         {
             self.bucket = .media
         }
         else if ["utilities", "developer", "developer-tools"].contains(category)
-            || containsAny(["工具", "文件管理", "下载器"])
+        {
+            self.bucket = .tool
+        }
+        else if ["books", "social", "lifestyle", "education", "productivity",
+                 "health", "health-fitness", "finance", "navigation",
+                 "graphics", "networking", "weather"].contains(category)
+        {
+            self.bucket = .app
+        }
+        else if shortContainsAny(["游戏", "模拟器", "emulator"])
+        {
+            self.bucket = .game
+        }
+        else if shortContainsAny(["视频", "音乐", "播放", "影音", "电视", "直播", "电台", "音频", "漫画", "iptv", "movie", "player"])
+        {
+            self.bucket = .media
+        }
+        else if shortContainsAny(["工具", "文件管理", "下载器"])
         {
             self.bucket = .tool
         }
@@ -1056,8 +1123,10 @@ struct XixAixAppItem
             self.bucket = .app
         }
 
-        self.isGitHub = haystack.contains("github")
-            || (app.iconURL?.host?.contains("github") ?? false)
+        // GitHub 分类只认图标托管在 GitHub 或名称/简介明说，
+        // 简介全文含 github 的有 631 个，整类就没意义了。
+        self.isGitHub = (app.iconURL?.host?.contains("github") ?? false)
+            || shortText.contains("github")
     }
 
     func matches(query: String) -> Bool
@@ -1140,7 +1209,8 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
     private var sourceIconURL: URL?
     private var lastSyncDate: Date?
     private var announcementExpanded = false
-    private var installedBundleIDs: Set<String> = []
+    private var installedVersions: [String: String] = [:]
+    private var startingBundleIDs: Set<String> = []
     private var isLoading = false
     private var hasLoaded = false
     private var loadFailed = false
@@ -1446,7 +1516,12 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
         }
         if let stored = XixAixSourceStore.load()
         {
-            if let expiresAt = stored.expiresAt, let text = XixSourceUI.minuteText(expiresAt)
+            if XixAixSourceStore.isExpired, let expiresAt = stored.expiresAt,
+               let text = XixSourceUI.minuteText(expiresAt)
+            {
+                infoStatusLabel.text = "已过期（\(text)），点钥匙续费"
+            }
+            else if let expiresAt = stored.expiresAt, let text = XixSourceUI.minuteText(expiresAt)
             {
                 infoStatusLabel.text = "会员到期：\(text)"
             }
@@ -1459,7 +1534,10 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
         {
             infoStatusLabel.text = "未激活"
         }
-        infoCountLabel.text = items.isEmpty ? "—" : "\(items.count)"
+        let cachedCount = UserDefaults.standard.integer(forKey: "xix.aixPreviewCount")
+        infoCountLabel.text = items.isEmpty
+            ? (cachedCount > 0 ? "\(cachedCount)" : "—")
+            : "\(items.count)"
         xixSetRemoteIcon(infoIconView, url: sourceIconURL, placeholderSymbol: "tray.full.fill", placeholderImage: XixEmbeddedIcons.aix)
     }
 
@@ -1483,15 +1561,30 @@ extension XixAixPreviewViewController
         XixSourceUI.haptic()
         loadPreview()
         // 刷新必须同时同步专属源到本地，否则点获取还是找不到应用。
-        if XixAixSourceStore.isActivated
+        // 同步失败要说出来，不能刷新完装没事、点获取才报错。
+        if XixAixSourceStore.isActivatedValid
         {
-            Task { _ = try? await XixSourceAdder().syncExclusiveSource() }
+            Task { @MainActor in
+                do { _ = try await XixSourceAdder().syncExclusiveSource() }
+                catch
+                {
+                    self.showMessage(
+                        title: "专属源同步失败",
+                        message: (error as? LocalizedError)?.errorDescription
+                            ?? "请检查网络后重试。")
+                }
+            }
         }
     }
 
     private func loadPreview()
     {
-        guard !isLoading else { return }
+        guard !isLoading else
+        {
+            // 正在加载时下拉刷新：转圈要停，不能挂着不结束。
+            refreshControl.endRefreshing()
+            return
+        }
         isLoading = true
         loadFailed = false
         retryButton.isHidden = true
@@ -1522,6 +1615,9 @@ extension XixAixPreviewViewController
                 self.hasLoaded = true
                 self.loadingLabel.isHidden = true
                 UserDefaults.standard.set(self.items.count, forKey: "xix.aixPreviewCount")
+                UserDefaults.standard.set(
+                    self.items.map { $0.app.name + " " + ($0.app.subtitle ?? "") },
+                    forKey: "xix.aixPreviewNames")
                 if let iconURL = self.sourceIconURL
                 {
                     UserDefaults.standard.set(iconURL.absoluteString, forKey: "xix.aixPreviewIconURL")
@@ -1634,9 +1730,12 @@ extension XixAixPreviewViewController
     private func refreshInstalledIDs()
     {
         let request = InstalledApp.fetchRequest() as NSFetchRequest<InstalledApp>
-        request.propertiesToFetch = ["bundleIdentifier"]
+        request.propertiesToFetch = ["bundleIdentifier", "version"]
         let installed = (try? DatabaseManager.shared.viewContext.fetch(request)) ?? []
-        installedBundleIDs = Set(installed.map { $0.bundleIdentifier })
+        // 包名大小写不敏感比对，并记住已装版本好判断有没有更新。
+        installedVersions = Dictionary(
+            installed.map { ($0.bundleIdentifier.lowercased(), $0.version) },
+            uniquingKeysWith: { first, _ in first })
     }
 
     // MARK: 表格
@@ -1667,9 +1766,18 @@ extension XixAixPreviewViewController
             state = .downloading(fraction: fraction, written: bytes.written, total: total,
                                  paused: XixFastDownloader.isPaused(bundleID: bundleID))
         }
-        else if installedBundleIDs.contains(bundleID)
+        else if let installedVersion = installedVersions[bundleID.lowercased()]
         {
-            state = .installed
+            // 已装但源里有新版：按钮变「更新」能点，不再灰死。
+            if let latest = item.app.latestVersion?.version,
+               !latest.isEmpty, latest != installedVersion
+            {
+                state = .update
+            }
+            else
+            {
+                state = .installed
+            }
         }
         else
         {
@@ -1699,7 +1807,7 @@ extension XixAixPreviewViewController
     private func getTapped(_ item: XixAixAppItem)
     {
         XixSourceUI.haptic(.medium)
-        guard XixAixSourceStore.isActivated else
+        guard XixAixSourceStore.isActivatedValid else
         {
             // 未激活能看全部，点获取才弹卡密激活；激活完接着装这个。
             let sheet = XixAixActivationSheetViewController()
@@ -1754,13 +1862,22 @@ extension XixAixPreviewViewController
             return
         }
 
+        // 同步专属源那几秒里连点获取会起两笔下载抢同一文件，挡住。
+        guard !startingBundleIDs.contains(bundleID) else { return }
+        startingBundleIDs.insert(bundleID)
         let recordID = XixDownloadRecordStore.start(
             name: item.app.name, bundleIdentifier: bundleID, iconURL: item.app.iconURL,
             version: item.app.latestVersion?.version, sizeBytes: item.app.latestVersion?.size)
 
         Task { @MainActor in
+            defer { self.startingBundleIDs.remove(bundleID) }
             var storeApp = self.findStoreApp(bundleIdentifier: bundleID, name: item.app.name)
+            // 本地专属源是旧的、preview 已有新版时先同步，
+            // 不然下下来的是旧版还以为是最新。
+            let localVersion = storeApp?.latestAvailableVersion?.version
+            let previewVersion = item.app.latestVersion?.version
             if storeApp == nil
+                || (previewVersion != nil && localVersion != previewVersion)
             {
                 // 直接同步专属源（不是只拉 preview），同步完再找。
                 do
@@ -1795,6 +1912,8 @@ extension XixAixPreviewViewController
                 self.showMessage(title: "无法下载", message: "这个应用没有可下载的版本。")
                 return
             }
+            // 记下下载地址：杀后台后下载中心点「继续」能真正续下。
+            XixDownloadRecordStore.setDownloadURL(id: recordID, url: version.downloadURL)
             // 只下载保存 IPA，不直接签名安装；下完点「导入」进待安装。
             let progress = Progress(totalUnitCount: 75)
             do
@@ -1841,15 +1960,10 @@ extension XixAixPreviewViewController
             request.returnsObjectsAsFaults = false
             return (try? DatabaseManager.shared.viewContext.fetch(request)) ?? []
         }
-        // 先按包名（大小写不敏感），找不到再按名称兜底，
-        // 避免 preview 与专属源包名大小写/写法不一致就下载不了。
-        var matches = fetch(predicate: NSPredicate(
+        // 按包名大小写不敏感找。
+        // 只按包名找：按名称兜底会把同名不同包的应用下错。
+        let matches = fetch(predicate: NSPredicate(
             format: "%K ==[c] %@", #keyPath(StoreApp.bundleIdentifier), bundleIdentifier))
-        if matches.isEmpty
-        {
-            matches = fetch(predicate: NSPredicate(
-                format: "%K ==[c] %@", #keyPath(StoreApp.name), name))
-        }
         return matches.first { app in
             guard let sourceURL = app.source?.sourceURL else { return false }
             return XixProtectedSource.isProtectedSource(url: sourceURL)
@@ -1879,6 +1993,7 @@ private final class XixAixAppCell: UITableViewCell
     enum State
     {
         case get
+        case update
         case installed
         case downloaded
         case downloading(fraction: Double, written: Int64, total: Int64, paused: Bool)
@@ -1985,6 +2100,12 @@ private final class XixAixAppCell: UITableViewCell
             getButton.configuration?.title = "获取"
             getButton.configuration?.baseBackgroundColor = ShellTheme.accentColor
             getButton.configuration?.baseForegroundColor = ShellTheme.onAccentColor
+        case .update:
+            getButton.isEnabled = true
+            getButton.alpha = 1
+            getButton.configuration?.title = "更新"
+            getButton.configuration?.baseBackgroundColor = ShellTheme.accentColor
+            getButton.configuration?.baseForegroundColor = ShellTheme.onAccentColor
         case .installed:
             getButton.isEnabled = false
             getButton.alpha = 1
@@ -2020,6 +2141,8 @@ private final class XixAixAppDetailViewController: UIViewController
     var onGet: (() -> Void)?
 
     private let item: XixAixAppItem
+    private var getButton: UIButton?
+    private var stateTimer: Timer?
 
     init(item: XixAixAppItem)
     {
@@ -2078,6 +2201,7 @@ private final class XixAixAppDetailViewController: UIViewController
         descriptionLabel.numberOfLines = 0
 
         let getButton = XixSourceUI.blackCapsuleButton(title: "获取", fontSize: 17)
+        self.getButton = getButton
         getButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
         getButton.addTarget(self, action: #selector(getTapped), for: .touchUpInside)
 
@@ -2114,8 +2238,72 @@ private final class XixAixAppDetailViewController: UIViewController
         ])
     }
 
+    override func viewWillAppear(_ animated: Bool)
+    {
+        super.viewWillAppear(animated)
+        refreshButton()
+        stateTimer?.invalidate()
+        stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.refreshButton()
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool)
+    {
+        super.viewWillDisappear(animated)
+        stateTimer?.invalidate()
+        stateTimer = nil
+    }
+
+    /// 按钮跟列表同状态：下载中显示进度、已下载变导入、已装变已安装，
+    /// 不能永远写「获取」点了才知道在暂停。
+    private func refreshButton()
+    {
+        guard let getButton else { return }
+        let bundleID = item.app.bundleIdentifier ?? ""
+        var title = "获取"
+        var enabled = true
+        if XixFastDownloader.isActive(bundleID: bundleID)
+        {
+            let bytes = XixFastDownloader.bytes(bundleID: bundleID)
+            let total = bytes.total > 0 ? bytes.total : (item.app.latestVersion?.size ?? 0)
+            let percent = total > 0 ? Int(min(1, Double(bytes.written) / Double(total)) * 100) : 0
+            title = XixFastDownloader.isPaused(bundleID: bundleID)
+                ? "继续下载 \(percent)%" : "暂停下载 \(percent)%"
+        }
+        else if XixDownloadRecordStore.downloadedRecord(bundleIdentifier: bundleID) != nil
+        {
+            title = "导入待安装"
+        }
+        else
+        {
+            let request = InstalledApp.fetchRequest() as NSFetchRequest<InstalledApp>
+            request.predicate = NSPredicate(
+                format: "%K ==[c] %@", #keyPath(InstalledApp.bundleIdentifier), bundleID)
+            if let installed = (try? DatabaseManager.shared.viewContext.fetch(request))?.first
+            {
+                if let latest = item.app.latestVersion?.version,
+                   !latest.isEmpty, latest != installed.version
+                {
+                    title = "更新到 v\(latest)"
+                }
+                else
+                {
+                    title = "已安装"
+                    enabled = false
+                }
+            }
+        }
+        getButton.configuration?.title = title
+        getButton.isEnabled = enabled
+        getButton.alpha = enabled ? 1 : 0.5
+    }
+
     @objc private func getTapped()
     {
         onGet?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.refreshButton()
+        }
     }
 }

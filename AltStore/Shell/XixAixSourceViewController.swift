@@ -95,9 +95,14 @@ enum XixSourceUI
     {
         let normalized = normalizedQuery(query)
         guard !normalized.isEmpty else { return true }
-        for text in texts where text.localizedCaseInsensitiveContains(query)
+        for text in texts
         {
-            return true
+            // 带空格的查询（account atlas）也要命中，空格不算数。
+            let squashed = text.lowercased().replacingOccurrences(of: " ", with: "")
+            if squashed.contains(normalized)
+            {
+                return true
+            }
         }
         let keys = keys ?? pinyinKeys(for: texts.first ?? "")
         return keys.full.contains(normalized) || keys.initials.hasPrefix(normalized)
@@ -308,6 +313,7 @@ struct XixDownloadRecord: Codable, Identifiable
     var sizeBytes: Int64?
     var fileName: String?
     var imported: Bool?
+    var downloadURLString: String?
 }
 
 enum XixDownloadRecordStore
@@ -446,6 +452,14 @@ enum XixDownloadRecordStore
         all[index].version = version
         all[index].imported = false
         all[index].message = nil
+        save(all)
+    }
+
+    static func setDownloadURL(id: String, url: URL)
+    {
+        var all = records()
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+        all[index].downloadURLString = url.absoluteString
         save(all)
     }
 
@@ -607,7 +621,12 @@ final class XixAixActivationSheetViewController: UIViewController
         titleLabel.text = activated ? "续费 / 兑换" : "激活 Aix 源"
         if let stored
         {
-            if let expiresAt = stored.expiresAt, let text = XixSourceUI.minuteText(expiresAt)
+            if XixAixSourceStore.isExpired, let expiresAt = stored.expiresAt,
+               let text = XixSourceUI.minuteText(expiresAt)
+            {
+                statusLabel.text = "已过期（\(text)），输入新卡密续费。"
+            }
+            else if let expiresAt = stored.expiresAt, let text = XixSourceUI.minuteText(expiresAt)
             {
                 statusLabel.text = "会员到期：\(text)（\(stored.cardSuffix)）"
             }
@@ -786,6 +805,7 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
     private let selectButton = UIButton(type: .system)
     private let bottomBar = UIView()
     private let removeSelectedButton = UIButton(type: .system)
+    private let clearFinishedButton = UIButton(type: .system)
     private let importSelectedButton = UIButton(type: .system)
     private var timer: Timer?
     private var bottomBarHeight: NSLayoutConstraint?
@@ -854,7 +874,11 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         importSelectedButton.setTitleColor(XixSourceUI.blue, for: .normal)
         importSelectedButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         importSelectedButton.addTarget(self, action: #selector(importSelectedTapped), for: .touchUpInside)
-        for button in [removeSelectedButton, importSelectedButton]
+        clearFinishedButton.setTitle("清除已完成", for: .normal)
+        clearFinishedButton.setTitleColor(ShellTheme.secondaryText, for: .normal)
+        clearFinishedButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        clearFinishedButton.addTarget(self, action: #selector(clearFinishedTapped), for: .touchUpInside)
+        for button in [removeSelectedButton, clearFinishedButton, importSelectedButton]
         {
             button.translatesAutoresizingMaskIntoConstraints = false
             bottomBar.addSubview(button)
@@ -879,6 +903,8 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
 
             removeSelectedButton.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 28),
             removeSelectedButton.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
+            clearFinishedButton.centerXAnchor.constraint(equalTo: bottomBar.centerXAnchor),
+            clearFinishedButton.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
             importSelectedButton.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -28),
             importSelectedButton.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
             emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -901,6 +927,9 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         reload()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            // 没在下载就别每半秒重刷整表（长按菜单/滚动都会被打断）。
+            guard XixDownloadRecordStore.records().contains(where: { $0.state == .downloading })
+            else { return }
             self?.reload()
         }
     }
@@ -934,6 +963,14 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         DispatchQueue.main.async { [weak self] in self?.reload() }
     }
 
+    @objc private func clearFinishedTapped()
+    {
+        XixSourceUI.haptic(.medium)
+        XixDownloadRecordStore.clearFinished()
+        selectedIDs.removeAll()
+        reload()
+    }
+
     @objc private func removeSelectedTapped()
     {
         XixSourceUI.haptic(.medium)
@@ -949,12 +986,37 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
     @objc private func importSelectedTapped()
     {
         let ids = Array(selectedIDs)
+        guard !ids.isEmpty else { return }
         Task { @MainActor in
+            var succeeded = 0
+            var failedNames: [String] = []
             for bundleID in ids
             {
-                try? await XixDownloadRecordStore.importDownloaded(bundleIdentifier: bundleID)
+                do
+                {
+                    try await XixDownloadRecordStore.importDownloaded(bundleIdentifier: bundleID)
+                    succeeded += 1
+                }
+                catch
+                {
+                    failedNames.append(
+                        XixDownloadRecordStore.record(bundleIdentifier: bundleID)?.name ?? bundleID)
+                }
             }
-            XixSourceUI.successHaptic()
+            if failedNames.isEmpty
+            {
+                XixSourceUI.successHaptic()
+            }
+            else
+            {
+                XixSourceUI.errorHaptic()
+                let alert = UIAlertController(
+                    title: "导入完成",
+                    message: "成功 \(succeeded) 个，失败 \(failedNames.count) 个：\(failedNames.joined(separator: "、"))",
+                    preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "好", style: .default))
+                self.present(alert, animated: true)
+            }
             self.selectedIDs.removeAll()
             self.reload()
         }
@@ -981,6 +1043,10 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
                 {
                     detail = (isPaused ? "已暂停 · " : "")
                         + "\(XixSourceUI.sizeText(max(bytes.written, 0)) ?? "0 KB") / \(XixSourceUI.sizeText(total) ?? "")"
+                    if !isPaused, let speed = XixFastDownloader.speedText(bundleID: record.bundleIdentifier)
+                    {
+                        detail += " · \(speed)"
+                    }
                 }
                 else
                 {
@@ -993,7 +1059,16 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
                 if isPaused { paused.append(item) } else { downloading.append(item) }
             case .finished:
                 guard XixDownloadRecordStore.downloadedRecord(
-                    bundleIdentifier: record.bundleIdentifier) != nil else { continue }
+                    bundleIdentifier: record.bundleIdentifier) != nil else
+                {
+                    // 文件没了别整行消失装没事：明说丢失，移除后可重新获取。
+                    failed.append(Item(
+                        name: record.name, version: record.version,
+                        bundleIdentifier: record.bundleIdentifier, iconURL: iconURL,
+                        localIcon: nil, detail: "下载文件已丢失，移除后回源页重新获取",
+                        kind: .failed))
+                    continue
+                }
                 let size = XixSourceUI.sizeText(record.sizeBytes) ?? ""
                 downloaded.append(Item(
                     name: record.name, version: record.version,
@@ -1106,17 +1181,81 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         }
     }
 
+    /// 任务已不在（杀后台/重启）时用记录里的地址重新续下，
+    /// 分片还在盘上，下载器会接着下不归零。
+    private func restartDownload(_ item: Item)
+    {
+        guard let record = XixDownloadRecordStore.record(bundleIdentifier: item.bundleIdentifier),
+              let urlString = record.downloadURLString,
+              let url = URL(string: urlString)
+        else
+        {
+            let alert = UIAlertController(
+                title: "无法继续",
+                message: "这笔下载没有保存地址，回源页对这个应用重新点「获取」即可续下。",
+                preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        UserDefaults.standard.set(false, forKey: "xix.dl.paused.\(item.bundleIdentifier)")
+        reload()
+        Task { @MainActor in
+            do
+            {
+                let tempURL = try await XixFastDownloader.shared.download(
+                    url: url, bundleID: item.bundleIdentifier,
+                    progress: Progress(totalUnitCount: 75))
+                let fileName = "\(record.id).ipa"
+                let destination = XixDownloadRecordStore.downloadsDirectory
+                    .appendingPathComponent(fileName)
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: tempURL, to: destination)
+                let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                    .flatMap { Int64($0) } ?? 0
+                XixDownloadRecordStore.markDownloaded(
+                    id: record.id, fileName: fileName, sizeBytes: size,
+                    version: record.version)
+                XixSourceUI.successHaptic()
+            }
+            catch
+            {
+                if (error as? URLError)?.code != .cancelled
+                {
+                    XixDownloadRecordStore.finish(
+                        id: record.id, success: false, message: error.localizedDescription)
+                }
+            }
+            self.reload()
+        }
+    }
+
     private func actionTapped(_ item: Item)
     {
         XixSourceUI.haptic(.medium)
         switch item.kind
         {
         case .downloading:
-            XixFastDownloader.shared.pause(bundleID: item.bundleIdentifier)
-            reload()
+            if XixFastDownloader.isActive(bundleID: item.bundleIdentifier)
+            {
+                XixFastDownloader.shared.pause(bundleID: item.bundleIdentifier)
+                reload()
+            }
+            else
+            {
+                // 杀后台后任务没了，行还挂着「正在下载」：点它真续下。
+                restartDownload(item)
+            }
         case .paused:
-            XixFastDownloader.shared.resume(bundleID: item.bundleIdentifier)
-            reload()
+            if XixFastDownloader.isActive(bundleID: item.bundleIdentifier)
+            {
+                XixFastDownloader.shared.resume(bundleID: item.bundleIdentifier)
+                reload()
+            }
+            else
+            {
+                restartDownload(item)
+            }
         case .downloaded(let imported):
             guard !imported else { return }
             Task { @MainActor in
