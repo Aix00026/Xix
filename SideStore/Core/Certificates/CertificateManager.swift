@@ -31,6 +31,40 @@ public final class CertificateManager: @unchecked Sendable {
     
     private let serialsKey = "importedCertificateSerials"
     private let metadataPrefix = "certMetadata_"
+    private let activeSerialKey = "activeCertificateSerial"
+
+    // 覆盖安装/换签名团队后，钥匙串访问组随团队变化，旧 p12 可能读不到；
+    // 沙盒文件随覆盖安装保留，故 p12 另存一份到 Application Support 兜底，
+    // 读不到钥匙串时从文件恢复并回写钥匙串。needs proper testing
+    private var certificateBackupDirectory: URL {
+        let url = FileManager.default.applicationSupportDirectory
+            .appendingPathComponent("ImportedCertificates", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: nil)
+        }
+        return url
+    }
+
+    private func certificateBackupURL(serialNumber: String) -> URL {
+        let safe = serialNumber.unicodeScalars.map {
+            CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" ? Character($0) : "_"
+        }
+        return certificateBackupDirectory.appendingPathComponent(String(safe) + ".p12")
+    }
+
+    private func backupCertificateData(_ data: Data, serialNumber: String) {
+        try? data.write(to: certificateBackupURL(serialNumber: serialNumber), options: [.atomic, .completeFileProtection])
+    }
+
+    private func backedUpCertificateData(serialNumber: String) -> Data? {
+        let url = certificateBackupURL(serialNumber: serialNumber)
+        guard let data = try? Data(contentsOf: url), data.isPKCS12 else { return nil }
+        return data
+    }
+
+    private func removeCertificateBackup(serialNumber: String) {
+        try? FileManager.default.removeItem(at: certificateBackupURL(serialNumber: serialNumber))
+    }
     
     public private(set) var activeCertificate: ActiveSigningCertificate?
     
@@ -59,12 +93,22 @@ public final class CertificateManager: @unchecked Sendable {
     /// Loads active signing certificate from Keychain into memory.
     @discardableResult
     public func loadActiveCertificate() throws -> ActiveSigningCertificate? {
-        guard let data = Keychain.shared.signingCertificate else {
+        var data = Keychain.shared.signingCertificate
+        var password = Keychain.shared.signingCertificatePassword
+        if data == nil, let serial = UserDefaults.standard.string(forKey: activeSerialKey),
+           let backup = backedUpCertificateData(serialNumber: serial) {
+            // 钥匙串随签名团队变化读不到时，从沙盒备份恢复
+            data = backup
+            password = getPassword(for: serial)
+            Keychain.shared.signingCertificate = backup
+            Keychain.shared.signingCertificatePassword = password
+            debugLog("[CertificateManager] loadActiveCertificate: Restored active certificate from sandbox backup.")
+        }
+        guard let data else {
             debugLog("[CertificateManager] loadActiveCertificate: No signingCertificate data found in Keychain.")
             self.activeCertificate = nil
             return nil
         }
-        let password = Keychain.shared.signingCertificatePassword
         do {
             let cert = try Self.parse(data, password: password)
             let active = ActiveSigningCertificate(certificate: cert, p12Data: data, password: password)
@@ -94,6 +138,7 @@ public final class CertificateManager: @unchecked Sendable {
                 let p12Data = try Self.convert(cert, password: password)
                 Keychain.shared.signingCertificate = p12Data
                 Keychain.shared.signingCertificatePassword = password
+                UserDefaults.standard.set(cert.serialNumber, forKey: activeSerialKey)
                 saveCertificate(cert)
                 let active = ActiveSigningCertificate(certificate: cert, p12Data: p12Data, password: password)
                 self.activeCertificate = active
@@ -113,6 +158,7 @@ public final class CertificateManager: @unchecked Sendable {
     public func clearActiveCertificate() {
         debugLog("[CertificateManager] clearActiveCertificate: Clearing active certificate.")
         self.activeCertificate = nil
+        UserDefaults.standard.removeObject(forKey: activeSerialKey)
         Keychain.shared.clearCertificates()
     }
     
@@ -142,6 +188,7 @@ public final class CertificateManager: @unchecked Sendable {
                 debugLog("[CertificateManager] Keychain readback failed for \(cert.serialNumber)")
                 return false
             }
+            backupCertificateData(p12Data, serialNumber: cert.serialNumber)
             debugLog("[CertificateManager] Successfully saved p12 to keychain")
         } catch {
             debugLog("[CertificateManager] Failed to export/save p12 to keychain: \(error)")
@@ -165,14 +212,26 @@ public final class CertificateManager: @unchecked Sendable {
         return true
     }
 
-    public func saveX509Certificate(_ x509: ALTX509Certificate) {
+    public func saveX509Certificate(_ x509: ALTX509Certificate, replacingPrivateKey: Bool = false) {
         debugLog("[CertificateManager] saveX509Certificate started for serial: \(x509.serialNumber)")
         defer { debugLog("[CertificateManager] saveX509Certificate completed for serial: \(x509.serialNumber)") }
         
         if let derData = x509.data {
-            debugLog("[CertificateManager] derData exists, size: \(derData.count)")
-            Keychain.shared[certificateSerial: x509.serialNumber] = derData
-            debugLog("[CertificateManager] Successfully saved der to keychain")
+            // 覆盖安装后自检会把本机签名公钥证书存进来；绝不能覆盖已导入的
+            // p12 私钥槽，否则描述文件立刻变 0/1 可签名。仅用户明确清除私钥时才替换。
+            let existing = Keychain.shared[certificateSerial: x509.serialNumber]
+            let hasPrivateKey = (existing?.isPKCS12 ?? false)
+                || backedUpCertificateData(serialNumber: x509.serialNumber) != nil
+            if hasPrivateKey && !replacingPrivateKey {
+                debugLog("[CertificateManager] saveX509Certificate: Keeping existing p12 private key, not overwriting with public cert.")
+            } else {
+                debugLog("[CertificateManager] derData exists, size: \(derData.count)")
+                Keychain.shared[certificateSerial: x509.serialNumber] = derData
+                if replacingPrivateKey {
+                    removeCertificateBackup(serialNumber: x509.serialNumber)
+                }
+                debugLog("[CertificateManager] Successfully saved der to keychain")
+            }
         }
         
         let serials = getImportedCertificateSerials()
@@ -195,7 +254,14 @@ public final class CertificateManager: @unchecked Sendable {
         if let active = self.activeCertificate, active.serialNumber == serialNumber {
             return active.certificate
         }
-        if let data = Keychain.shared[certificateSerial: serialNumber] {
+        var storedData = Keychain.shared[certificateSerial: serialNumber]
+        if storedData?.isPKCS12 != true, let backup = backedUpCertificateData(serialNumber: serialNumber) {
+            // 钥匙串丢失/被公钥覆盖时从沙盒备份恢复 p12 并回写
+            storedData = backup
+            Keychain.shared[certificateSerial: serialNumber] = backup
+            debugLog("[CertificateManager] getLocalCertificate: Restored p12 from sandbox backup.")
+        }
+        if let data = storedData {
             if data.isPKCS12 {
                 let savedPassword = getPassword(for: serialNumber)
                 if var cert = try? Self.parse(data, password: savedPassword) {
@@ -240,6 +306,18 @@ public final class CertificateManager: @unchecked Sendable {
                 certs.append(cert)
             }
         }
+        // 序列号列表（UserDefaults）丢失时，沙盒备份文件仍可找回证书
+        let files = (try? FileManager.default.contentsOfDirectory(at: certificateBackupDirectory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension.lowercased() == "p12" {
+            guard let data = try? Data(contentsOf: file), data.isPKCS12 else { continue }
+            let serial = file.deletingPathExtension().lastPathComponent
+            if certs.contains(where: { $0.serialNumber == serial }) { continue }
+            if let cert = try? Self.parse(data, password: getPassword(for: serial)),
+               !certs.contains(where: { $0.serialNumber == cert.serialNumber }) {
+                Keychain.shared[certificateSerial: cert.serialNumber] = data
+                certs.append(cert)
+            }
+        }
         return certs
     }
 
@@ -260,6 +338,7 @@ public final class CertificateManager: @unchecked Sendable {
             clearActiveCertificate()
         }
         Keychain.shared[certificateSerial: serialNumber] = nil
+        removeCertificateBackup(serialNumber: serialNumber)
         setCertificateMetadata(nil, for: serialNumber)
         var serials = getImportedCertificateSerials()
         serials.removeAll { $0 == serialNumber }

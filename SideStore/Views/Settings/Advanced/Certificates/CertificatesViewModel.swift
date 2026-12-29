@@ -868,7 +868,7 @@ class CertificatesViewModel: ObservableObject {
     }
     
     func clearPrivateKey(for cert: ALTX509Certificate) {
-        CertificateManager.shared.saveX509Certificate(cert)
+        CertificateManager.shared.saveX509Certificate(cert, replacingPrivateKey: true)
         self.loadCertificates(presentingViewController: nil)
         self.alertMessage = "Successfully removed private key from certificate \(cert.name)."
         self.showAlert    = true
