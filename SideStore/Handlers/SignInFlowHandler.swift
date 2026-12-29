@@ -281,94 +281,35 @@ class SignInFlowHandler: AnyObject, SignInHandler, AnisetteServerHandler {
                                  isTrustedDevice: Bool) async throws -> TwoFactorResponse
     {
         return try await withCheckedThrowingContinuation { continuation in
-            let alertController = UIAlertController(title: title, message: nil, preferredStyle: .alert)
-            var observer: NSObjectProtocol?
-            alertController.addTextField { (textField) in
-                textField.autocorrectionType = .no
-                textField.autocapitalizationType = .none
-                textField.keyboardType = .numberPad
-                
-                observer = NotificationCenter.default.addObserver(forName: UITextField.textDidChangeNotification, object: textField, queue: .main) { (notification) in
-                    guard let textField = notification.object as? UITextField else { return }
-                    alertController.actions.first?.isEnabled = (textField.text ?? "").count == 6
-                }
-            }
-            
-            let submitAction = UIAlertAction(title: NSLocalizedString("Continue", comment: ""), style: .default) { _ in
-                if let observer = observer {
-                    NotificationCenter.default.removeObserver(observer)
-                }
-                let textField = alertController.textFields?.first
-                let code = textField?.text ?? ""
-                continuation.resume(returning: .verificationCode(code))
-            }
-            submitAction.isEnabled = false
-            alertController.addAction(submitAction)
-
+            var secondary: [(String, () -> Void)] = []
             if isTrustedDevice {
-                let otherMethodsAction = UIAlertAction(title: NSLocalizedString("Other Options…", comment: ""), style: .default) { [weak self] _ in
-                    if let observer = observer {
-                        NotificationCenter.default.removeObserver(observer)
-                    }
-                    guard let self = self else {
-                        continuation.resume(returning: .cancel)
-                        return
-                    }
+                secondary.append((NSLocalizedString("Other Options…", comment: ""), { [weak self] in
+                    guard let self = self else { continuation.resume(returning: .cancel); return }
                     self.showDeliveryMethodDialog(preferredMode: .sms, phoneNumbers: phoneNumbers, activeID: activePhoneID, continuation: continuation)
-                }
-                alertController.addAction(otherMethodsAction)
+                }))
             } else if let mode = currentDeliveryMode {
                 let resendTitle = (mode == .sms)
                     ? NSLocalizedString("Resend SMS", comment: "")
                     : NSLocalizedString("Call Again", comment: "")
-                let resendAction = UIAlertAction(title: resendTitle, style: .default) { _ in
-                    if let observer = observer {
-                        NotificationCenter.default.removeObserver(observer)
-                    }
-                    if case .voice = mode {
-                        return continuation.resume(returning: .requestVoice(phoneID: activePhoneID))
-                    }
-                    if case .sms = mode {
-                        return continuation.resume(returning: .requestSMS(phoneID: activePhoneID))
-                    }
-                }
-                alertController.addAction(resendAction)
-
-                let otherMethodsAction = UIAlertAction(title: NSLocalizedString("Other Options…", comment: ""), style: .default) { [weak self] _ in
-                    if let observer = observer {
-                        NotificationCenter.default.removeObserver(observer)
-                    }
-                    guard let self = self else {
-                        continuation.resume(returning: .cancel)
-                        return
-                    }
+                secondary.append((resendTitle, {
+                    if case .voice = mode { return continuation.resume(returning: .requestVoice(phoneID: activePhoneID)) }
+                    if case .sms = mode { return continuation.resume(returning: .requestSMS(phoneID: activePhoneID)) }
+                }))
+                secondary.append((NSLocalizedString("Other Options…", comment: ""), { [weak self] in
+                    guard let self = self else { continuation.resume(returning: .cancel); return }
                     self.showDeliveryMethodDialog(preferredMode: .trustedDevice, phoneNumbers: phoneNumbers, activeID: activePhoneID, continuation: continuation)
-                }
-                alertController.addAction(otherMethodsAction)
-
+                }))
                 if phoneNumbers.count > 1 {
-                    let changeNumberAction = UIAlertAction(title: NSLocalizedString("Choose Different Number", comment: ""), style: .default) { [weak self] _ in
-                        if let observer = observer {
-                            NotificationCenter.default.removeObserver(observer)
-                        }
-                        guard let self = self else {
-                            continuation.resume(returning: .cancel)
-                            return
-                        }
+                    secondary.append((NSLocalizedString("Choose Different Number", comment: ""), { [weak self] in
+                        guard let self = self else { continuation.resume(returning: .cancel); return }
                         self.showPhoneNumberSelectionDialog(phoneNumbers: phoneNumbers, activeID: activePhoneID, mode: mode, continuation: continuation)
-                    }
-                    alertController.addAction(changeNumberAction)
+                    }))
                 }
             }
-            
-            alertController.addAction(UIAlertAction(title: systemLocalizedString("Cancel"), style: .cancel) { _ in
-                if let observer = observer {
-                    NotificationCenter.default.removeObserver(observer)
-                }
-                continuation.resume(returning: .cancel)
-            })
-            
-            self.present(alertController)
+            let vc = XixTwoFactorCodeViewController(title: title, secondaryActions: secondary) { response in
+                continuation.resume(returning: response)
+            }
+            self.presentModal(vc)
         }
     }
 
@@ -378,71 +319,33 @@ class SignInFlowHandler: AnyObject, SignInHandler, AnisetteServerHandler {
                                           activeID: String,
                                           continuation: CheckedContinuation<TwoFactorResponse, Error>)
     {
-        let alert = UIAlertController(
+        let options: [(symbol: String, title: String, recommended: Bool, action: () -> Void)] = [
+            ("iphone", NSLocalizedString("Apple Devices", comment: ""), preferredMode == .trustedDevice, {
+                continuation.resume(returning: .requestTrustedDevice)
+            }),
+            ("message.fill", NSLocalizedString("Text Message (SMS)", comment: ""), preferredMode == .sms, { [weak self] in
+                guard let self = self else { continuation.resume(returning: .cancel); return }
+                if phoneNumbers.count > 1 {
+                    self.showPhoneNumberSelectionDialog(phoneNumbers: phoneNumbers, activeID: activeID, mode: .sms, continuation: continuation)
+                } else {
+                    continuation.resume(returning: .requestSMS(phoneID: phoneNumbers.first?.id ?? activeID))
+                }
+            }),
+            ("phone.fill", NSLocalizedString("Phone Call", comment: ""), preferredMode == .voice, { [weak self] in
+                guard let self = self else { continuation.resume(returning: .cancel); return }
+                if phoneNumbers.count > 1 {
+                    self.showPhoneNumberSelectionDialog(phoneNumbers: phoneNumbers, activeID: activeID, mode: .voice, continuation: continuation)
+                } else {
+                    continuation.resume(returning: .requestVoice(phoneID: phoneNumbers.first?.id ?? activeID))
+                }
+            }),
+        ]
+        let vc = XixTwoFactorOptionsViewController(
             title: NSLocalizedString("Verification Method", comment: ""),
-            message: NSLocalizedString("How would you like to receive your verification code?", comment: ""),
-            preferredStyle: .alert
-        )
-
-        let isAppleDefault = (preferredMode == .trustedDevice)
-        let trustedDeviceTitle = isAppleDefault
-            ? NSLocalizedString("Apple Devices (Recommended)", comment: "")
-            : NSLocalizedString("Apple Devices", comment: "")
-        let trustedDeviceAction = UIAlertAction(title: trustedDeviceTitle, style: .default) { _ in
-            continuation.resume(returning: .requestTrustedDevice)
-        }
-        alert.addAction(trustedDeviceAction)
-
-        let isSMSDefault = (preferredMode == .sms)
-        let smsTitle = isSMSDefault
-            ? NSLocalizedString("Text Message (SMS) (Recommended)", comment: "")
-            : NSLocalizedString("Text Message (SMS)", comment: "")
-        let smsAction = UIAlertAction(title: smsTitle, style: .default) { [weak self] _ in
-            guard let self = self else {
-                continuation.resume(returning: .cancel)
-                return
-            }
-            if phoneNumbers.count > 1 {
-                self.showPhoneNumberSelectionDialog(phoneNumbers: phoneNumbers, activeID: activeID, mode: .sms, continuation: continuation)
-            } else {
-                let targetID = phoneNumbers.first?.id ?? activeID
-                continuation.resume(returning: .requestSMS(phoneID: targetID))
-            }
-        }
-        alert.addAction(smsAction)
-
-        let isVoiceDefault = (preferredMode == .voice)
-        let voiceTitle = isVoiceDefault
-            ? NSLocalizedString("Phone Call (Recommended)", comment: "")
-            : NSLocalizedString("Phone Call", comment: "")
-        let voiceAction = UIAlertAction(title: voiceTitle, style: .default) { [weak self] _ in
-            guard let self = self else {
-                continuation.resume(returning: .cancel)
-                return
-            }
-            if phoneNumbers.count > 1 {
-                self.showPhoneNumberSelectionDialog(phoneNumbers: phoneNumbers, activeID: activeID, mode: .voice, continuation: continuation)
-            } else {
-                let targetID = phoneNumbers.first?.id ?? activeID
-                continuation.resume(returning: .requestVoice(phoneID: targetID))
-            }
-        }
-        alert.addAction(voiceAction)
-
-        alert.addAction(UIAlertAction(title: systemLocalizedString("Cancel"), style: .cancel) { _ in
-            continuation.resume(returning: .cancel)
-        })
-
-        switch preferredMode {
-        case .trustedDevice:
-            alert.preferredAction = trustedDeviceAction
-        case .sms:
-            alert.preferredAction = smsAction
-        case .voice:
-            alert.preferredAction = voiceAction
-        }
-
-        self.present(alert)
+            subtitle: NSLocalizedString("How would you like to receive your verification code?", comment: ""),
+            options: options
+        ) { continuation.resume(returning: .cancel) }
+        self.presentModal(vc)
     }
 
     @MainActor
@@ -451,33 +354,29 @@ class SignInFlowHandler: AnyObject, SignInHandler, AnisetteServerHandler {
                                                  mode: TwoFactorDeliveryMode,
                                                  continuation: CheckedContinuation<TwoFactorResponse, Error>)
     {
-        let alert = UIAlertController(
-            title: NSLocalizedString("Select Phone Number", comment: ""),
-            message: NSLocalizedString("Choose a phone number to receive your verification code:", comment: ""),
-            preferredStyle: .alert
-        )
-
-        for phone in phoneNumbers {
-            let isCurrent = (phone.id == activeID)
-            let buttonTitle = isCurrent ? "\(phone.number) (Current)" : phone.number
-            let action = UIAlertAction(title: buttonTitle, style: .default) { _ in
-                if case .voice = mode {
-                    return continuation.resume(returning: .requestVoice(phoneID: phone.id))
-                }
-                if case .sms = mode {
-                    return continuation.resume(returning: .requestSMS(phoneID: phone.id))
-                }
-            }
-            alert.addAction(action)
+        let options: [(symbol: String, title: String, recommended: Bool, action: () -> Void)] = phoneNumbers.map { phone in
+            ("phone.fill", phone.id == activeID ? "\(phone.number)（当前）" : phone.number, phone.id == activeID, {
+                if case .voice = mode { return continuation.resume(returning: .requestVoice(phoneID: phone.id)) }
+                if case .sms = mode { return continuation.resume(returning: .requestSMS(phoneID: phone.id)) }
+            })
         }
-
-        alert.addAction(UIAlertAction(title: systemLocalizedString("Cancel"), style: .cancel) { _ in
-            continuation.resume(returning: .cancel)
-        })
-
-        self.present(alert)
+        let vc = XixTwoFactorOptionsViewController(
+            title: NSLocalizedString("Select Phone Number", comment: ""),
+            subtitle: NSLocalizedString("Choose a phone number to receive your verification code:", comment: ""),
+            options: options
+        ) { continuation.resume(returning: .cancel) }
+        self.presentModal(vc)
     }
-    
+
+    @MainActor
+    private func presentModal(_ viewController: UIViewController) {
+        var anchor = self.activePresenter
+        while let presented = anchor?.presentedViewController { anchor = presented }
+        viewController.modalPresentationStyle = .overFullScreen
+        viewController.modalTransitionStyle = .crossDissolve
+        anchor?.present(viewController, animated: true)
+    }
+
     @MainActor
     func resolveRevocation(certificates: [ALTX509Certificate], teamType: ALTTeamType) async throws -> RevokeDecision {
         guard self.isPresenterAvailable else {
@@ -804,3 +703,401 @@ class SignInFlowHandler: AnyObject, SignInHandler, AnisetteServerHandler {
         }
     }
 }
+
+
+// MARK: - Xix 双重验证美化页（液态玻璃卡片）
+
+private enum XixTwoFactorStyle {
+    static var accent: UIColor {
+        #if os(iOS)
+        return ShellTheme.accentColor
+        #else
+        return .systemBlue
+        #endif
+    }
+    static var onAccent: UIColor {
+        #if os(iOS)
+        return ShellTheme.onAccentColor
+        #else
+        return .white
+        #endif
+    }
+    static var primaryText: UIColor {
+        #if os(iOS)
+        return ShellTheme.primaryText
+        #else
+        return .label
+        #endif
+    }
+    static var secondaryText: UIColor {
+        #if os(iOS)
+        return ShellTheme.secondaryText
+        #else
+        return .secondaryLabel
+        #endif
+    }
+    static var cardFill: UIColor {
+        #if os(iOS)
+        return ShellTheme.card.withAlphaComponent(0.72)
+        #else
+        return UIColor.systemBackground.withAlphaComponent(0.85)
+        #endif
+    }
+    static var boxFill: UIColor {
+        #if os(iOS)
+        return ShellTheme.cardHighlighted.withAlphaComponent(0.85)
+        #else
+        return UIColor.secondarySystemBackground.withAlphaComponent(0.9)
+        #endif
+    }
+
+    static func makeGlassCard() -> UIVisualEffectView {
+        let effect: UIVisualEffect
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            effect = UIGlassEffect(style: .regular)
+        } else {
+            effect = UIBlurEffect(style: .systemUltraThinMaterial)
+        }
+        #else
+        effect = UIBlurEffect(style: .systemUltraThinMaterial)
+        #endif
+        let view = UIVisualEffectView(effect: effect)
+        view.layer.cornerRadius = 30
+        view.layer.cornerCurve = .continuous
+        view.clipsToBounds = true
+        view.contentView.backgroundColor = cardFill
+        view.layer.borderWidth = 0.5
+        view.layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
+        view.layer.shadowColor = UIColor.black.cgColor
+        view.layer.shadowOpacity = 0.18
+        view.layer.shadowRadius = 24
+        view.layer.shadowOffset = CGSize(width: 0, height: 10)
+        return view
+    }
+
+    static func makeTitle(_ text: String) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.font = .systemFont(ofSize: 20, weight: .bold)
+        label.textColor = primaryText
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        return label
+    }
+
+    static func makeSubtitle(_ text: String) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.font = .systemFont(ofSize: 14)
+        label.textColor = secondaryText
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        return label
+    }
+
+    static func makeIconBadge(symbol: String) -> UIView {
+        let badge = UIView()
+        badge.backgroundColor = accent.withAlphaComponent(0.14)
+        badge.layer.cornerRadius = 26
+        badge.layer.cornerCurve = .continuous
+        let imageView = UIImageView(image: UIImage(systemName: symbol))
+        imageView.tintColor = accent
+        imageView.contentMode = .scaleAspectFit
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(imageView)
+        NSLayoutConstraint.activate([
+            badge.widthAnchor.constraint(equalToConstant: 52),
+            badge.heightAnchor.constraint(equalToConstant: 52),
+            imageView.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+            imageView.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+            imageView.widthAnchor.constraint(equalToConstant: 26),
+            imageView.heightAnchor.constraint(equalToConstant: 26),
+        ])
+        return badge
+    }
+}
+
+private class XixTwoFactorBaseViewController: UIViewController {
+    let cardView = XixTwoFactorStyle.makeGlassCard()
+    let stackView = UIStackView()
+    private var cardCenterY: NSLayoutConstraint?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(cardView)
+        stackView.axis = .vertical
+        stackView.spacing = 14
+        stackView.alignment = .fill
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.contentView.addSubview(stackView)
+
+        let centerY = cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -40)
+        cardCenterY = centerY
+        NSLayoutConstraint.activate([
+            cardView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            centerY,
+            cardView.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -36),
+            cardView.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+            cardView.topAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            stackView.topAnchor.constraint(equalTo: cardView.contentView.topAnchor, constant: 26),
+            stackView.leadingAnchor.constraint(equalTo: cardView.contentView.leadingAnchor, constant: 24),
+            stackView.trailingAnchor.constraint(equalTo: cardView.contentView.trailingAnchor, constant: -24),
+            stackView.bottomAnchor.constraint(equalTo: cardView.contentView.bottomAnchor, constant: -22),
+        ])
+
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)),
+                                               name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChange(_:)),
+                                               name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    @objc private func keyboardWillChange(_ notification: Notification) {
+        let isShow = notification.name == UIResponder.keyboardWillShowNotification
+        cardCenterY?.constant = isShow ? -120 : -40
+        UIView.animate(withDuration: 0.25) { self.view.layoutIfNeeded() }
+    }
+
+    func addCentered(_ view: UIView) {
+        let row = UIStackView(arrangedSubviews: [UIView(), view, UIView()])
+        row.axis = .horizontal
+        stackView.addArrangedSubview(row)
+    }
+
+    func makeSecondaryButton(title: String, action: @escaping () -> Void) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.title = title
+        config.baseForegroundColor = XixTwoFactorStyle.accent
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+            var attrs = attrs
+            attrs.font = .systemFont(ofSize: 16, weight: .medium)
+            return attrs
+        }
+        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        return button
+    }
+}
+
+private final class XixTwoFactorCodeViewController: XixTwoFactorBaseViewController, UITextFieldDelegate {
+    private let titleText: String
+    private let secondaryActions: [(String, () -> Void)]
+    private let onFinish: (TwoFactorResponse) -> Void
+    private var finished = false
+
+    private let hiddenField = UITextField()
+    private var boxLabels: [UILabel] = []
+    private var boxViews: [UIView] = []
+    private let continueButton = UIButton(type: .system)
+
+    init(title: String, secondaryActions: [(String, () -> Void)], onFinish: @escaping (TwoFactorResponse) -> Void) {
+        self.titleText = title
+        self.secondaryActions = secondaryActions
+        self.onFinish = onFinish
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        addCentered(XixTwoFactorStyle.makeIconBadge(symbol: "lock.shield.fill"))
+        stackView.addArrangedSubview(XixTwoFactorStyle.makeTitle("双重验证"))
+        stackView.addArrangedSubview(XixTwoFactorStyle.makeSubtitle(titleText))
+
+        // 6 格验证码
+        let boxesRow = UIStackView()
+        boxesRow.axis = .horizontal
+        boxesRow.spacing = 8
+        boxesRow.distribution = .fillEqually
+        for _ in 0..<6 {
+            let box = UIView()
+            box.backgroundColor = XixTwoFactorStyle.boxFill
+            box.layer.cornerRadius = 14
+            box.layer.cornerCurve = .continuous
+            box.layer.borderWidth = 1.5
+            box.layer.borderColor = UIColor.clear.cgColor
+            box.heightAnchor.constraint(equalToConstant: 56).isActive = true
+            let label = UILabel()
+            label.font = .systemFont(ofSize: 26, weight: .bold)
+            label.textColor = XixTwoFactorStyle.primaryText
+            label.textAlignment = .center
+            label.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            ])
+            boxViews.append(box)
+            boxLabels.append(label)
+            boxesRow.addArrangedSubview(box)
+        }
+        let boxesContainer = UIView()
+        boxesRow.translatesAutoresizingMaskIntoConstraints = false
+        boxesContainer.addSubview(boxesRow)
+        NSLayoutConstraint.activate([
+            boxesRow.topAnchor.constraint(equalTo: boxesContainer.topAnchor),
+            boxesRow.leadingAnchor.constraint(equalTo: boxesContainer.leadingAnchor),
+            boxesRow.trailingAnchor.constraint(equalTo: boxesContainer.trailingAnchor),
+            boxesRow.bottomAnchor.constraint(equalTo: boxesContainer.bottomAnchor),
+        ])
+        hiddenField.keyboardType = .numberPad
+        hiddenField.textContentType = .oneTimeCode
+        hiddenField.autocorrectionType = .no
+        hiddenField.autocapitalizationType = .none
+        hiddenField.textColor = .clear
+        hiddenField.tintColor = .clear
+        hiddenField.delegate = self
+        hiddenField.translatesAutoresizingMaskIntoConstraints = false
+        boxesContainer.addSubview(hiddenField)
+        NSLayoutConstraint.activate([
+            hiddenField.topAnchor.constraint(equalTo: boxesContainer.topAnchor),
+            hiddenField.leadingAnchor.constraint(equalTo: boxesContainer.leadingAnchor),
+            hiddenField.trailingAnchor.constraint(equalTo: boxesContainer.trailingAnchor),
+            hiddenField.bottomAnchor.constraint(equalTo: boxesContainer.bottomAnchor),
+        ])
+        stackView.addArrangedSubview(boxesContainer)
+
+        continueButton.setTitle(NSLocalizedString("Continue", comment: ""), for: .normal)
+        continueButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        continueButton.layer.cornerRadius = 16
+        continueButton.layer.cornerCurve = .continuous
+        continueButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        continueButton.addAction(UIAction { [weak self] _ in self?.submit() }, for: .touchUpInside)
+        stackView.addArrangedSubview(continueButton)
+
+        for (title, action) in secondaryActions {
+            stackView.addArrangedSubview(makeSecondaryButton(title: title) { [weak self] in
+                self?.finish { action() }
+            })
+        }
+        stackView.addArrangedSubview(makeSecondaryButton(title: systemLocalizedString("Cancel")) { [weak self] in
+            self?.finish { self?.onFinish(.cancel) }
+        })
+
+        updateBoxes()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        hiddenField.becomeFirstResponder()
+    }
+
+    private func finish(_ action: @escaping () -> Void) {
+        guard !finished else { return }
+        finished = true
+        hiddenField.resignFirstResponder()
+        dismiss(animated: true) { action() }
+    }
+
+    private func submit() {
+        let code = hiddenField.text ?? ""
+        guard code.count == 6 else { return }
+        finish { [onFinish] in onFinish(.verificationCode(code)) }
+    }
+
+    private func updateBoxes() {
+        let code = Array(hiddenField.text ?? "")
+        for i in 0..<6 {
+            boxLabels[i].text = i < code.count ? String(code[i]) : ""
+            let isCurrent = i == code.count
+            let isFilled = i < code.count
+            boxViews[i].layer.borderColor = (isCurrent || isFilled)
+                ? XixTwoFactorStyle.accent.cgColor : UIColor.clear.cgColor
+        }
+        let ready = code.count == 6
+        continueButton.isEnabled = ready
+        continueButton.backgroundColor = ready
+            ? XixTwoFactorStyle.accent
+            : XixTwoFactorStyle.accent.withAlphaComponent(0.35)
+        continueButton.setTitleColor(XixTwoFactorStyle.onAccent, for: .normal)
+        continueButton.setTitleColor(XixTwoFactorStyle.onAccent.withAlphaComponent(0.8), for: .disabled)
+    }
+
+    func textField(_ textField: UITextField,
+                   shouldChangeCharactersIn range: NSRange,
+                   replacementString string: String) -> Bool {
+        let current = textField.text ?? ""
+        guard let range = Range(range, in: current) else { return false }
+        let updated = current.replacingCharacters(in: range, with: string)
+            .filter { $0.isNumber }
+        textField.text = String(updated.prefix(6))
+        updateBoxes()
+        return false
+    }
+}
+
+private final class XixTwoFactorOptionsViewController: XixTwoFactorBaseViewController {
+    private let titleText: String
+    private let subtitleText: String
+    private let options: [(symbol: String, title: String, recommended: Bool, action: () -> Void)]
+    private let onCancel: () -> Void
+    private var finished = false
+
+    init(title: String, subtitle: String,
+         options: [(symbol: String, title: String, recommended: Bool, action: () -> Void)],
+         onCancel: @escaping () -> Void) {
+        self.titleText = title
+        self.subtitleText = subtitle
+        self.options = options
+        self.onCancel = onCancel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        addCentered(XixTwoFactorStyle.makeIconBadge(symbol: "envelope.badge.shield.half.filled"))
+        stackView.addArrangedSubview(XixTwoFactorStyle.makeTitle(titleText))
+        stackView.addArrangedSubview(XixTwoFactorStyle.makeSubtitle(subtitleText))
+
+        for option in options {
+            stackView.addArrangedSubview(makeOptionRow(option))
+        }
+
+        stackView.addArrangedSubview(makeSecondaryButton(title: systemLocalizedString("Cancel")) { [weak self] in
+            self?.finish { self?.onCancel() }
+        })
+    }
+
+    private func finish(_ action: @escaping () -> Void) {
+        guard !finished else { return }
+        finished = true
+        dismiss(animated: true) { action() }
+    }
+
+    private func makeOptionRow(_ option: (symbol: String, title: String, recommended: Bool, action: () -> Void)) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: option.symbol)
+        config.imagePadding = 12
+        config.baseForegroundColor = XixTwoFactorStyle.primaryText
+        config.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16)
+        var title = AttributedString(option.title)
+        title.font = .systemFont(ofSize: 16, weight: .medium)
+        config.attributedTitle = title
+        if option.recommended {
+            var subtitle = AttributedString("推荐")
+            subtitle.font = .systemFont(ofSize: 12, weight: .semibold)
+            subtitle.foregroundColor = XixTwoFactorStyle.accent
+            config.attributedSubtitle = subtitle
+            config.titlePadding = 2
+        }
+        config.background.backgroundColor = XixTwoFactorStyle.boxFill
+        config.background.cornerRadius = 16
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            self?.finish { option.action() }
+        })
+        button.tintColor = XixTwoFactorStyle.accent
+        button.contentHorizontalAlignment = .leading
+        return button
+    }
+}
+
