@@ -90,9 +90,18 @@ public struct ProvisioningProfile: Sendable, Codable, Equatable, Hashable, Ident
         let entitlementsRaw: [String: any Sendable] = try Self.require("Entitlements", from: dict)
 
         var bundleID: String?
-        if let appID = entitlementsRaw["application-identifier"] as? String,
-           let dot = appID.firstIndex(of: ".") {
-            bundleID = String(appID[appID.index(after: dot)...])
+        if let appID = entitlementsRaw["application-identifier"] as? String {
+            if appID == "*" {
+                bundleID = "*"
+            } else if let dot = appID.firstIndex(of: ".") {
+                let head = String(appID[..<dot])
+                // 只剥离 10 位团队 ID 前缀；没有团队前缀时整串就是
+                // App ID 模式（如 com.example.*），不能把 com 剥掉。
+                let isTeamPrefix = head.count == 10 && head.allSatisfy { $0.isLetter || $0.isNumber }
+                bundleID = isTeamPrefix ? String(appID[appID.index(after: dot)...]) : appID
+            } else {
+                bundleID = appID
+            }
         }
 
         guard let resolvedBundleID = bundleID else {

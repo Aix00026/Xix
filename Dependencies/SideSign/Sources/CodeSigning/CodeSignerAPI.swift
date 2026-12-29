@@ -78,6 +78,13 @@ public struct AppBundleSigner: CodeSignerAPI, Sendable {
             for p in profiles where p.bundleIdentifier == app.bundleIdentifier {
                 return p
             }
+            // 通用（通配）描述文件：模式覆盖该包名即匹配。
+            for p in profiles where p.bundleIdentifier.hasSuffix("*") {
+                let prefix = String(p.bundleIdentifier.dropLast())
+                if prefix.isEmpty || app.bundleIdentifier.hasPrefix(prefix) {
+                    return p
+                }
+            }
             return profiles.first
         }
 
@@ -119,6 +126,19 @@ public struct AppBundleSigner: CodeSignerAPI, Sendable {
                           key != "get-task-allow" 
                 {
                     filteredEntitlements.removeValue(forKey: key)
+                }
+            }
+
+            // 通配描述文件的 application-identifier 是 TEAM.* 这类模式，
+            // 签名权限里必须展开成这个应用的真实包名，否则所有应用
+            // 共用同一身份、互相顶掉。keychain 组同理展开。
+            filteredEntitlements["application-identifier"] =
+                matchedProfile.teamIdentifier + "." + app.bundleIdentifier
+            if let groups = filteredEntitlements["keychain-access-groups"] as? [String] {
+                filteredEntitlements["keychain-access-groups"] = groups.map { group in
+                    group.hasSuffix("*")
+                        ? String(group.dropLast()) + app.bundleIdentifier
+                        : group
                 }
             }
 

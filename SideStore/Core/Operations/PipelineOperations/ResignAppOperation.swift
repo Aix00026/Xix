@@ -57,12 +57,11 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
     private func prepareAppBundle(for targetAppBundle: ALTApplication, profiles: [String: ALTProvisioningProfile], appexBundleIds: [String: String]) async throws -> URL {
 
         let bundleIdentifier = context.targetBundleIdentifier
-        let finalBundleIdentifier: String
-        if let profile = context.useMainProfile ? profiles.values.first : profiles[bundleIdentifier] {
-            finalBundleIdentifier = profile.bundleIdentifier
-        } else {
-            finalBundleIdentifier = bundleIdentifier
-        }
+        // 通用（通配）描述文件的 bundleIdentifier 是 "*" / "com.example.*"
+        // 这样的模式，不是应用真实包名。真实包名用管线派生的目标 ID，
+        // 每个应用不同、能共存；旧代码写模式本身，所有付费应用共用
+        // 同一个包名互相顶掉，是串包根源。
+        let finalBundleIdentifier = bundleIdentifier
         
         // Use customized bundle ID if applicable
         let openURL = InstalledApp.openAppURL(targetBundleIdentifier: finalBundleIdentifier)
@@ -129,7 +128,7 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         }
         var infoDictionary = parser.rawDictionary as [String: Any]
         
-        let newBundleID = appexBundleIds[identifier] ?? profile.bundleIdentifier
+        let newBundleID = appexBundleIds[identifier] ?? identifier
         infoDictionary[kCFBundleIdentifierKey as String] = newBundleID
 
         // Fix-up BGTaskScheduler identifiers so they stay under the new bundle ID.
@@ -170,7 +169,7 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         let installedAppUTI = ["UTTypeConformsTo": [],
                                "UTTypeDescription": "Xix Installed App",
                                "UTTypeIconFiles": [],
-                               "UTTypeIdentifier": InstalledApp.installedAppUTI(forBundleIdentifier: profile.bundleIdentifier),
+                               "UTTypeIdentifier": InstalledApp.installedAppUTI(forBundleIdentifier: newBundleID),
                                "UTTypeTagSpecification": [:]] as [String : Any]
         
         var exportedUTIs = infoDictionary[Bundle.Info.exportedUTIs] as? [[String: Any]] ?? []

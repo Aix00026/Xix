@@ -2705,7 +2705,8 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         else
         {
             let profile = profiles[selectedIdentityIndex - 1]
-            if !XixPaidSigning.profile(profile, matches: newBundle)
+            if !XixPaidSigning.isWildcardProfile(profile),
+               !XixPaidSigning.profile(profile, matches: newBundle)
             {
                 // 描述文件只覆盖固定 ID：自动把包名改成它覆盖的 ID 再签，
                 // 不拦下让用户手动改（通配描述文件不会走到这里）。

@@ -124,8 +124,9 @@ enum XixPaidSigning
     {
         let pattern = profile.bundleIdentifier
         if pattern == "*" { return true }
-        if pattern.hasSuffix(".*") {
-            let prefix = String(pattern.dropLast(1)) // 保留末尾的 "."
+        if pattern.hasSuffix("*") {
+            // com.example.* 与 com.example* 两种通配写法都认。
+            let prefix = String(pattern.dropLast())
             return bundleIdentifier.hasPrefix(prefix)
         }
         return pattern == bundleIdentifier
@@ -143,7 +144,7 @@ enum XixPaidSigning
 
     static func isWildcardProfile(_ profile: ALTProvisioningProfile) -> Bool
     {
-        profile.bundleIdentifier == "*" || profile.bundleIdentifier.hasSuffix(".*")
+        profile.bundleIdentifier.hasSuffix("*")
     }
 
     /// 付费签名实际使用的 Bundle ID。
@@ -166,7 +167,8 @@ enum XixPaidSigning
         }
         // com.example.* 这类通配只覆盖前缀下：把原包名完整拼到前缀后，
         // 不同原应用得到不同 ID，同一应用每次派生结果稳定。
-        let prefix = String(pattern.dropLast()) // com.example.
+        var prefix = String(pattern.dropLast()) // com.example. / com.example
+        if !prefix.isEmpty && !prefix.hasSuffix(".") { prefix += "." }
         let sanitized = originalBundleIdentifier.lowercased().map { character -> Character in
             character.isLetter || character.isNumber || character == "." || character == "-" ? character : "-"
         }
