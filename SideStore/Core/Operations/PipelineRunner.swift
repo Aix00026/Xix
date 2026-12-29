@@ -132,6 +132,16 @@ final class PipelineRunner: Sendable
             }
             
             
+            // 签名完自动清理临时/下载残留（没有其他签名在跑才清，
+            // 免得删掉并发操作正在用的临时包；那批结束时它自己会清）
+            #if os(iOS)
+            if !context.isActivelyManagingAnyApp {
+                Task.detached(priority: .utility) {
+                    ShellStorage.autoCleanupAfterSigning()
+                }
+            }
+            #endif
+
             // Re-enable idleTimeout if no more actions are running and end background task
             Task { @MainActor in
                 if UIApplication.shared.isIdleTimerDisabled && !context.isActivelyManagingAnyApp {

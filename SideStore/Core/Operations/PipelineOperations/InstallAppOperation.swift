@@ -206,17 +206,18 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         return installedApp
     }
     
-    /// Xix 付费证书 HTTPS OTA：签名后 IPA 上传 Supabase 私有桶（签名地址），
-    /// 再打开 itms-services manifest，系统弹安装确认并 HTTPS 下载。
-    /// 全程不配对、不走回环。云端上限 50MB，超限明确报错。
+    /// Xix 付费证书 HTTPS OTA：签名后 IPA 分片上传 Supabase 私有桶
+    /// （每片 32MB，绕开免费版单文件 50MB 上限，总上限 500MB），
+    /// 再打开 itms-services manifest，系统 HTTPS 下载（后端流式拼回整包）。
+    /// 全程不配对、不走回环。
     private func installViaHTTPSOTA(resignedAppBundle: ALTApplication) async throws {
         guard let ipaURL = self.context.ipaURL,
               FileManager.default.fileExists(atPath: ipaURL.path) else {
             throw OperationError.invalidParameters("签名包没生成，重新签名再试")
         }
         let size = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-        if size > 50 * 1024 * 1024 {
-            throw OperationError.invalidParameters("应用超过 50MB，云端安装传不了（当前 \(size / 1024 / 1024)MB）")
+        if size > 500 * 1024 * 1024 {
+            throw OperationError.invalidParameters("应用超过 500MB，云端安装传不了（当前 \(size / 1024 / 1024)MB）")
         }
         let version = resignedAppBundle.infoPlist["CFBundleShortVersionString"] as? String ?? "1.0"
         let signURL = URL(string: "https://rbenfaykuxukjcojbves.supabase.co/functions/v1/aix-bind?action=ota-sign")!
@@ -228,23 +229,56 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
             "app_name": resignedAppBundle.name,
             "version": version,
             "file_size": size,
+            "chunked": true,
         ])
         let (signData, signResponse) = try await URLSession.shared.data(for: signRequest)
         let signJSON = (try? JSONSerialization.jsonObject(with: signData)) as? [String: Any]
+        let uploadURLStrings = (signJSON?["upload_urls"] as? [String])
+            ?? (signJSON?["upload_url"] as? String).map { [$0] }
         guard (signResponse as? HTTPURLResponse)?.statusCode == 200,
-              let uploadURLString = signJSON?["upload_url"] as? String,
-              let uploadURL = URL(string: uploadURLString),
+              let uploadURLStrings, !uploadURLStrings.isEmpty,
               let manifestURLString = signJSON?["manifest_url"] as? String else {
             let message = signJSON?["message"] as? String ?? "云端安装还没开通或暂时不可用，稍后再试"
             throw OperationError.invalidParameters(message)
         }
+        let chunkSize = (signJSON?["chunk_size"] as? NSNumber)?.intValue ?? 32 * 1024 * 1024
         self.setProgress(50)
-        var uploadRequest = URLRequest(url: uploadURL)
-        uploadRequest.httpMethod = "PUT"
-        uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let (_, uploadResponse) = try await URLSession.shared.upload(for: uploadRequest, fromFile: ipaURL)
-        guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-            throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
+        if uploadURLStrings.count == 1 && size <= Int64(chunkSize) {
+            guard let uploadURL = URL(string: uploadURLStrings[0]) else {
+                throw OperationError.invalidParameters("云端上传地址不对，稍后再试")
+            }
+            var uploadRequest = URLRequest(url: uploadURL)
+            uploadRequest.httpMethod = "PUT"
+            uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            let (_, uploadResponse) = try await URLSession.shared.upload(for: uploadRequest, fromFile: ipaURL)
+            guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+                throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
+            }
+        } else {
+            // 分片上传：逐片读文件 PUT，进度 50→80 按已传字节推进
+            let handle = try FileHandle(forReadingFrom: ipaURL)
+            defer { try? handle.close() }
+            var uploaded: Int64 = 0
+            for urlString in uploadURLStrings {
+                guard let uploadURL = URL(string: urlString),
+                      let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty else {
+                    throw OperationError.invalidParameters("安装包读取失败，重新签名再试")
+                }
+                var uploadRequest = URLRequest(url: uploadURL)
+                uploadRequest.httpMethod = "PUT"
+                uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                let (_, uploadResponse) = try await URLSession.shared.upload(for: uploadRequest, from: chunk)
+                guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+                    throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
+                }
+                uploaded += Int64(chunk.count)
+                if size > 0 {
+                    self.setProgress(50 + 30 * uploaded / size)
+                }
+            }
+            guard uploaded == size else {
+                throw OperationError.invalidParameters("安装包上传不完整，检查网络后重试")
+            }
         }
         self.setProgress(80)
         guard let encodedManifest = manifestURLString.addingPercentEncoding(withAllowedCharacters: .alphanumerics),

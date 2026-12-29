@@ -56,6 +56,31 @@ enum ShellStorage
         documentsSize() + applicationSupportSize() + cachesSize() + temporarySize()
     }
 
+    /// 签名/安装完自动清理：临时目录 + 图片缓存 + 下载分片残留 +
+    /// 可再生的 Refreshed.ipa。不碰待安装 IPA、已安装应用包（续签要用）、
+    /// 数据库、证书与配对文件。
+    static func autoCleanupAfterSigning()
+    {
+        clearCaches()
+
+        let fm = FileManager.default
+        // 下载分片残留（Application Support/XixDownloads）：待安装包已另存，
+        // 分片只是断点续传缓存，签完清掉
+        let downloads = applicationSupportURL.appendingPathComponent("XixDownloads", isDirectory: true)
+        try? fm.removeItem(at: downloads)
+
+        // Apps/*/Refreshed.ipa 是续签时生成的整包，可再生，签完清掉
+        let apps = applicationSupportURL.appendingPathComponent("Apps", isDirectory: true)
+        if let contents = try? fm.contentsOfDirectory(at: apps, includingPropertiesForKeys: [.isDirectoryKey])
+        {
+            for url in contents
+            {
+                let refreshed = url.appendingPathComponent("Refreshed.ipa")
+                try? fm.removeItem(at: refreshed)
+            }
+        }
+    }
+
     /// Clears the image cache (memory + disk) and the tmp directory.
     /// Never touches Documents (pairing files, pending .ipas) or the database.
     static func clearCaches()

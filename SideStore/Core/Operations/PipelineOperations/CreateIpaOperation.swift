@@ -36,7 +36,8 @@ final class CreateIpaOperation: BasePipelineOperation<InstallAppOperationContext
         debugLog("[CreateIpaOperation] Packaging app bundle at \(appURL.path)...")
         self.setProgress(30)
 
-        let ipaURL = try FileManager.default.zipAppBundle(at: appURL, compressionLevel: .none)
+        // 标准压缩：.none 会把 37MB 胀到 80MB 撞云端上限，压缩后回落到原包量级
+        let ipaURL = try FileManager.default.zipAppBundle(at: appURL, compressionLevel: .standard)
         self.context.ipaURL = ipaURL
         self.setProgress(100)
         debugLog("[CreateIpaOperation] Packaged IPA created at \(ipaURL.path)")

@@ -564,7 +564,8 @@ private final class XixSourceCardCell: UITableViewCell
             pillLabel.isHidden = false
             pillWidthConstraint.isActive = true
             pillLabel.text = pillText
-            pillLabel.textColor = pillHighlighted ? .white : ShellTheme.secondaryText
+            // 黑色主题深色下强调色反白，白字会看不见，文字色随强调色反转
+            pillLabel.textColor = pillHighlighted ? ShellTheme.onAccentColor : ShellTheme.secondaryText
             pillLabel.backgroundColor = pillHighlighted
                 ? XixSourceUI.blue
                 : ShellTheme.separator
