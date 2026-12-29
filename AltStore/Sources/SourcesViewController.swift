@@ -62,14 +62,20 @@ final class SourcesViewController: UICollectionViewController
     {
         super.viewDidLoad()
 
-        // 左上大标题就是「软件源」三个字，不要别的标题装饰。
+        // 左上就是「软件源」三个字，不要别的标题装饰。
+        // 系统大标题在真机上只占位不显示字（与「我的」页同问题），
+        // 改自绘左上标题，不依赖系统大标题。
         #if !os(tvOS)
-        navigationController?.navigationBar.prefersLargeTitles = true
-        navigationItem.largeTitleDisplayMode = .always
+        navigationItem.largeTitleDisplayMode = .never
         #endif
-        navigationItem.title = "软件源"
-        navigationItem.leftBarButtonItem = nil
-        navigationItem.leftBarButtonItems = nil
+        navigationItem.title = nil
+        navigationItem.backButtonDisplayMode = .minimal
+        let sourceTitleLabel = UILabel()
+        sourceTitleLabel.text = "软件源"
+        sourceTitleLabel.font = .systemFont(ofSize: 28, weight: .bold)
+        sourceTitleLabel.textColor = ShellTheme.primaryText
+        sourceTitleLabel.sizeToFit()
+        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: sourceTitleLabel)
 
         #if os(iOS)
         navigationItem.rightBarButtonItems = [

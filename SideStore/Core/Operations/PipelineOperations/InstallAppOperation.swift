@@ -312,16 +312,29 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
             #keyPath(InstalledApp.resignedBundleIdentifier), resignedAppBundle.bundleIdentifier
         )
         let customCertSerial = self.context.overrideSigningCertificate?.serialNumber
-        let installedApp = try InstalledApp.first(
-                                satisfying: predicate,
-                                in: backgroundContext
-                            ) ?? InstalledApp(
-                                resignedAppBundle: resignedAppBundle,
-                                originalBundleIdentifier: self.context.bundleIdentifier,
-                                certificateSerialNumber: customCertSerial,
-                                storeBuildVersion: storeBuildVersion,
-                                context: backgroundContext
-                            )
+        // 付费固定 ID 描述文件会把不同应用改成同一个包名，Xix 自身
+        // 记录的 custom/resigned 包名可能与新应用撞上。优先按原包名
+        // 匹配，且绝不把别的应用记到 Xix 自身记录上（否则装完已安装页
+        // 只剩 Xix、新应用不显示）。
+        let candidates = InstalledApp.all(satisfying: predicate, in: backgroundContext)
+        let originalBundleID = self.context.bundleIdentifier
+        let matchedApp = candidates.first { $0.bundleIdentifier == originalBundleID }
+            ?? candidates.first {
+                $0.bundleIdentifier != StoreApp.altstoreAppID
+                    || originalBundleID == StoreApp.altstoreAppID
+            }
+        let installedApp: InstalledApp
+        if let matchedApp {
+            installedApp = matchedApp
+        } else {
+            installedApp = try InstalledApp(
+                resignedAppBundle: resignedAppBundle,
+                originalBundleIdentifier: originalBundleID,
+                certificateSerialNumber: customCertSerial,
+                storeBuildVersion: storeBuildVersion,
+                context: backgroundContext
+            )
+        }
         if !Self.isDifferentSideStoreContainer(installedApp, resignedAppBundle) {
             installedApp.update(
                 resignedAppBundle: resignedAppBundle,
@@ -441,6 +454,11 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                                         provisioningProfiles: [String: ALTProvisioningProfile],
                                         in backgroundContext: NSManagedObjectContext
     ){
+        // 付费证书不占免费 3 名额，装完必须活跃、已安装页要显示。
+        if self.context.isXixPaidSigning {
+            installedApp.isActive = true
+            return
+        }
         if let sideloadedAppsLimit = UserDefaults.standard.activeAppsLimit,
                provisioningProfiles.contains(where: { $1.isFreeProvisioningProfile == true })
         {
