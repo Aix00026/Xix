@@ -236,6 +236,46 @@ enum ShellTheme
         }
     }
 
+    /// 右上角导航按钮图标：默认浅底深图标，图标烘焙为原色图
+    /// （alwaysOriginal），没点不会被液态玻璃自动冲白/变深，只有点击才反馈。
+    static func darkBarIcon(_ name: String, pointSize: CGFloat = 20,
+                            color: UIColor = UIColor(hex: 0x111111)) -> UIImage?
+    {
+        let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .bold)
+            .applying(UIImage.SymbolConfiguration(paletteColors: [color]))
+        return UIImage(systemName: name, withConfiguration: configuration)?
+            .withRenderingMode(.alwaysOriginal)
+    }
+
+    /// 右上按钮统一关掉系统共享玻璃底，默认状态不被系统自动变深/变白。
+    static func barButtonItem(customView: UIView) -> UIBarButtonItem
+    {
+        let item = UIBarButtonItem(customView: customView)
+        if #available(iOS 26.0, *)
+        {
+            item.hidesSharedBackground = true
+        }
+        return item
+    }
+
+    /// 浅底圆形右上按钮（深图标、按下才变主题色），源详情/应用页共用。
+    static func makeDarkCircleBarButton(symbol: String, pointSize: CGFloat = 17,
+                                        accessibilityLabel: String,
+                                        action: @escaping () -> Void) -> UIButton
+    {
+        let button = UIButton(type: .custom)
+        button.backgroundColor = .white
+        button.layer.cornerRadius = 19
+        button.layer.borderWidth = 0.5
+        button.layer.borderColor = UIColor.black.withAlphaComponent(0.12).cgColor
+        button.frame = CGRect(x: 0, y: 0, width: 38, height: 38)
+        button.setImage(darkBarIcon(symbol, pointSize: pointSize), for: .normal)
+        button.setImage(darkBarIcon(symbol, pointSize: pointSize, color: accentColor), for: .highlighted)
+        button.accessibilityLabel = accessibilityLabel
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return button
+    }
+
     /// Orange accent used only for the expiry-reminder rows.
     static let reminderOrange = UIColor(hex: 0xF59E0B)
 

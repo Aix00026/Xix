@@ -88,13 +88,15 @@ final class AppsViewController: UIViewController
     }()
 
     private lazy var addButton: UIButton = {
-        let button = UIButton(type: .system)
-        button.setImage(UIImage(systemName: "plus"), for: .normal)
-        button.setPreferredSymbolConfiguration(
-            UIImage.SymbolConfiguration(pointSize: 20, weight: .bold), forImageIn: .normal)
-        button.tintColor = ShellTheme.primaryText
-        button.backgroundColor = ShellTheme.card
+        // 默认浅底深加号，没点不自动变深变白；图标烘焙原色防冲白，按下才变主题色。
+        let button = UIButton(type: .custom)
+        button.setImage(ShellTheme.darkBarIcon("plus", pointSize: 22), for: .normal)
+        button.setImage(ShellTheme.darkBarIcon("plus", pointSize: 22, color: ShellTheme.accentColor), for: .highlighted)
+        button.backgroundColor = .white
+        button.layer.borderWidth = 0.5
+        button.layer.borderColor = UIColor.black.withAlphaComponent(0.12).cgColor
         button.layer.cornerRadius = 22
+        button.accessibilityLabel = "添加应用"
         button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
         button.addTarget(self, action: #selector(addButtonTapped), for: .touchUpInside)
         return button
@@ -141,7 +143,7 @@ final class AppsViewController: UIViewController
         navigationItem.title = nil
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
-        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: addButton)
+        navigationItem.rightBarButtonItem = ShellTheme.barButtonItem(customView: addButton)
 
         let christmasHeader = XixChristmasHeaderView()
         christmasHeader.translatesAutoresizingMaskIntoConstraints = false
@@ -495,7 +497,6 @@ final class AppsViewController: UIViewController
 
     @objc private func applyTheme()
     {
-        addButton.tintColor = ShellTheme.primaryText
         renewAllButton.configuration?.baseBackgroundColor = ShellTheme.accentBackground
         renewAllButton.configuration?.baseForegroundColor = ShellTheme.accentColor
         segmentedTabsView.applyTheme()

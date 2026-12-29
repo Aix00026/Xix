@@ -70,7 +70,7 @@ final class SourcesViewController: UICollectionViewController
         navigationItem.leftBarButtonItems = nil
 
         #if os(iOS)
-        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: makeCapsuleBarView())
+        navigationItem.rightBarButtonItem = ShellTheme.barButtonItem(customView: makeCapsuleBarView())
         #endif
 
         let layout = self.makeLayout()
@@ -153,30 +153,27 @@ final class SourcesViewController: UICollectionViewController
     /// 右上胶囊：下载中心图标 + 加号添加源（去掉旧的 Aix 文字按钮）。
     private func makeCapsuleBarView() -> UIView
     {
+        // 默认浅底深图标，没点不自动变深变白；图标烘焙原色防液态玻璃冲白，按下才变主题色。
         let capsule = UIView()
-        capsule.backgroundColor = ShellTheme.card
+        capsule.backgroundColor = .white
         capsule.layer.cornerRadius = 18
         capsule.layer.borderWidth = 0.5
-        capsule.layer.borderColor = ShellTheme.separator.cgColor
+        capsule.layer.borderColor = UIColor.black.withAlphaComponent(0.12).cgColor
 
-        let downloadButton = UIButton(type: .system)
-        downloadButton.setImage(UIImage(systemName: "arrow.down.circle"), for: .normal)
-        downloadButton.tintColor = ShellTheme.primaryText
-        downloadButton.addTarget(self, action: #selector(capsuleButtonPressed(_:)), for: [.touchDown, .touchDragEnter])
-        downloadButton.addTarget(self, action: #selector(capsuleButtonReleased(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        let downloadButton = UIButton(type: .custom)
+        downloadButton.setImage(ShellTheme.darkBarIcon("arrow.down.circle", pointSize: 22), for: .normal)
+        downloadButton.setImage(ShellTheme.darkBarIcon("arrow.down.circle", pointSize: 22, color: ShellTheme.accentColor), for: .highlighted)
         downloadButton.accessibilityLabel = "下载中心"
         downloadButton.addTarget(self, action: #selector(openDownloadCenter), for: .touchUpInside)
 
-        let addButton = UIButton(type: .system)
-        addButton.setImage(UIImage(systemName: "plus"), for: .normal)
-        addButton.tintColor = ShellTheme.primaryText
-        addButton.addTarget(self, action: #selector(capsuleButtonPressed(_:)), for: [.touchDown, .touchDragEnter])
-        addButton.addTarget(self, action: #selector(capsuleButtonReleased(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        let addButton = UIButton(type: .custom)
+        addButton.setImage(ShellTheme.darkBarIcon("plus", pointSize: 20), for: .normal)
+        addButton.setImage(ShellTheme.darkBarIcon("plus", pointSize: 20, color: ShellTheme.accentColor), for: .highlighted)
         addButton.accessibilityLabel = "添加软件源"
         addButton.addTarget(self, action: #selector(addSourceTapped), for: .touchUpInside)
 
         let divider = UIView()
-        divider.backgroundColor = ShellTheme.separator
+        divider.backgroundColor = UIColor.black.withAlphaComponent(0.15)
 
         for subview in [downloadButton, divider, addButton]
         {
@@ -201,8 +198,6 @@ final class SourcesViewController: UICollectionViewController
         ])
         return capsule
     }
-    @objc private func capsuleButtonPressed(_ sender: UIButton) { sender.tintColor = ShellTheme.accentColor }
-    @objc private func capsuleButtonReleased(_ sender: UIButton) { sender.tintColor = ShellTheme.primaryText }
 
 
     @objc private func openDownloadCenter()
@@ -1156,12 +1151,11 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
 
         // 右上：刷新 + 钥匙（数组首项最靠右，所以钥匙放前面）。
         navigationItem.rightBarButtonItems = [
-            UIBarButtonItem(image: UIImage(systemName: "key.fill"), style: .plain,
-                            target: self, action: #selector(openActivation)),
-            UIBarButtonItem(image: UIImage(systemName: "arrow.clockwise"), style: .plain,
-                            target: self, action: #selector(refreshTapped)),
+            ShellTheme.barButtonItem(customView: ShellTheme.makeDarkCircleBarButton(
+                symbol: "key.fill", accessibilityLabel: "激活") { [weak self] in self?.openActivation() }),
+            ShellTheme.barButtonItem(customView: ShellTheme.makeDarkCircleBarButton(
+                symbol: "arrow.clockwise", accessibilityLabel: "刷新") { [weak self] in self?.refreshTapped() }),
         ]
-        navigationItem.rightBarButtonItems?.forEach { $0.tintColor = ShellTheme.primaryText }
 
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
