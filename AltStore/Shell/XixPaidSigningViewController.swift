@@ -114,31 +114,31 @@ final class XixPaidSigningViewController: UITableViewController
         return validUntil > Date()
     }
 
-    /// 状态点（绿=可用，红=过期/异常）；选中时点右边带勾。
-    private func statusAccessory(usable: Bool, selected: Bool) -> UIView
+    /// 卡片右下角状态字：可用绿字「有效」，不可用红字「无效」。
+    private func addValidityLabel(to cell: UITableViewCell, usable: Bool)
     {
-        let dot = UIView()
-        dot.backgroundColor = usable ? .systemGreen : .systemRed
-        dot.layer.cornerRadius = 5
-        dot.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.viewWithTag(9911)?.removeFromSuperview()
+        let label = UILabel()
+        label.tag = 9911
+        label.text = usable ? "有效" : "无效"
+        label.textColor = usable ? .systemGreen : .systemRed
+        label.font = .systemFont(ofSize: 15, weight: .semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(label)
         NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 10),
-            dot.heightAnchor.constraint(equalToConstant: 10),
+            label.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+            label.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -12),
         ])
+    }
 
-        let stack = UIStackView(arrangedSubviews: [dot])
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 8
-
-        if selected
-        {
-            let check = UIImageView(image: UIImage(systemName: "checkmark"))
-            check.tintColor = ShellTheme.accentColor
-            check.preferredSymbolConfiguration = UIImage.SymbolConfiguration(weight: .semibold)
-            stack.addArrangedSubview(check)
-        }
-        return stack
+    /// 选中勾（右上角 accessory）；状态字在卡片右下角。
+    private func statusAccessory(selected: Bool) -> UIView?
+    {
+        guard selected else { return nil }
+        let check = UIImageView(image: UIImage(systemName: "checkmark"))
+        check.tintColor = ShellTheme.accentColor
+        check.preferredSymbolConfiguration = UIImage.SymbolConfiguration(weight: .semibold)
+        return check
     }
 
     private func statusText(for profile: ALTProvisioningProfile) -> String
@@ -183,6 +183,7 @@ final class XixPaidSigningViewController: UITableViewController
         cell.accessoryType = .none
         cell.accessoryView = nil
         cell.selectionStyle = .default
+        cell.contentView.viewWithTag(9911)?.removeFromSuperview()
 
         cell.tintColor = ShellTheme.accentColor
         switch Section(rawValue: indexPath.section)
@@ -190,14 +191,17 @@ final class XixPaidSigningViewController: UITableViewController
         case .appleID:
             content.text = "Apple ID 签名"
             content.secondaryText = "免费 ID 证书，7 天续签。点这里选用，账号在「我的 → Apple ID」管理"
-            cell.accessoryView = statusAccessory(usable: isAppleIDUsable(),
-                                                 selected: !XixPaidSigning.isPaidModeSelected)
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 64)
+            cell.accessoryView = statusAccessory(selected: !XixPaidSigning.isPaidModeSelected)
+            addValidityLabel(to: cell, usable: isAppleIDUsable())
 
         case .paid where profiles.isEmpty:
             content.text = "还没有付费证书"
             content.secondaryText = "没有内置证书，必须自己导入：在下面导入证书 zip 包，或 p12 + 描述文件"
             cell.selectionStyle = .none
             content.textProperties.color = .secondaryLabel
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 64)
+            addValidityLabel(to: cell, usable: false)
 
         case .paid:
             let profile = profiles[indexPath.row]
@@ -205,7 +209,9 @@ final class XixPaidSigningViewController: UITableViewController
             content.secondaryText = statusText(for: profile)
             let selected = XixPaidSigning.isPaidModeSelected
                 && XixPaidSigning.selectedProfileUUID == profile.uuid
-            cell.accessoryView = statusAccessory(usable: isUsable(profile), selected: selected)
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 64)
+            cell.accessoryView = statusAccessory(selected: selected)
+            addValidityLabel(to: cell, usable: isUsable(profile))
             if !isReady(profile)
             {
                 cell.selectionStyle = .none
