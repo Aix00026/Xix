@@ -31,7 +31,9 @@ public final class CellularRefreshManager: @unchecked Sendable {
     }
 
     public var isEnabled: Bool {
-        return UserDefaults.standard.isCellularRefreshEnabled
+        // Xix 用内置回环隧道签名安装，不依赖 TurnOffData 快捷指令：
+        // 旧版默认开流量模式会跳快捷指令、找不到就中断隧道导致 AFC 失败。
+        return false
     }
 
     public var isCellularMode: Bool {

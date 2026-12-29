@@ -111,7 +111,7 @@ private func resolveDiscoveredRemotePairingPortThrottled() async -> UInt16? {
 private func isRetriableRemotePairingError(_ error: Error) -> Bool {
     if let minErr = error as? MinimuxerError {
         switch minErr {
-        case .noDevice, .notReachable:
+        case .noDevice, .notReachable, .rwAfc:
             return true
         default:
             return false
@@ -328,6 +328,7 @@ func sendIpaAfc(_ bundleId: String, _ rawBytes: Data) async throws {
     debugLog("[openSSS] sendIpaAfc(bundleId, rawBytes) is no-op on simulator")
     #else
     debugLog("[openSSS] sendIpaAfc(bundleId, rawBytes) invoked")
+    try await ensureMinimuxerReady()
     try await withRemotePairingRetry {
         try await minimuxer.core.sendIpaAfc(bundleId: bundleId, ipaBytes: rawBytes)
     }
@@ -340,6 +341,7 @@ func sendAppBundleAfc(_ bundleId: String, at appURL: URL) async throws {
     debugLog("[openSSS] sendAppBundleAfc(bundleId, appURL) is no-op on simulator")
     #else
     debugLog("[openSSS] sendAppBundleAfc(bundleId, appURL) invoked")
+    try await ensureMinimuxerReady()
     try await withRemotePairingRetry {
         try await minimuxer.core.sendAppBundleAfc(bundleId: bundleId, appURL: appURL)
     }

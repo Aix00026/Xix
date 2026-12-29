@@ -47,7 +47,8 @@ final class SendAppOperation: BasePipelineOperation<InstallAppOperationContext, 
             await CellularRefreshManager.shared.turnOnDataIfNeeded()
 
             debugLog("[SendAppOperation] Failed to send app at \(self.context.ipaURL?.path ?? appURL.path): \(error)")
-            throw error
+            let size = (try? FileManager.default.attributesOfItem(atPath: (self.context.ipaURL ?? appURL).path)[.size] as? NSNumber)?.int64Value ?? 0
+            throw OperationError.invalidParameters("安装写入失败（AFC）：\(error.localizedDescription)。包名 \(bundleIdentifier)，大小 \(size / 1024 / 1024)MB。请确认已配对、回环隧道已开启、手机未锁屏，再重试；仍失败把这段截图发来。")
         }
         return resignedAppBundle
     }

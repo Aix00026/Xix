@@ -581,8 +581,8 @@ public extension UserDefaults
             #keyPath(UserDefaults.customizeEntitlements): false,
             #keyPath(UserDefaults.preferSheetForEntitlementsCustomization): true,
             #keyPath(UserDefaults.customizeAppId): false,
-            #keyPath(UserDefaults.customizeAppIcon): true,
-            #keyPath(UserDefaults.customizeAppName): true,
+            #keyPath(UserDefaults.customizeAppIcon): false,
+            #keyPath(UserDefaults.customizeAppName): false,
             #keyPath(UserDefaults.customizeProvisioningProfile): false,
             #keyPath(UserDefaults._customizeAppExtensions): AppExtensionCustomization.promptUser.rawValue,
             #keyPath(UserDefaults._appImportSourceMode): AppImportSourceMode.prompt.rawValue,
@@ -599,7 +599,7 @@ public extension UserDefaults
             #keyPath(UserDefaults.pairingFileEditSuppressedSHAs): [String: Bool](),
             #keyPath(UserDefaults.isRotateLogsOnStartupEnabled): true,
             #keyPath(UserDefaults.recreateDatabaseOnNextStart): false,
-            #keyPath(UserDefaults.isCellularRefreshEnabled): true, // Xix 流量签默认开
+            #keyPath(UserDefaults.isCellularRefreshEnabled): false, // Xix 内置回环，不依赖快捷指令
             #keyPath(UserDefaults.turnOffDataShortcutName): "TurnOffData",
             #keyPath(UserDefaults.turnOnDataShortcutName): "TurnOnData",
             #keyPath(UserDefaults.isPairingReset): true,

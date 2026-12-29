@@ -210,7 +210,8 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
         }
 
-        if UserDefaults.standard.customizeAppName {
+        // Xix 签名页已改名/换图标并重打包，管线不再重复弹自定义名称/图标。
+        if false && UserDefaults.standard.customizeAppName {
             self.setProgress(80)
             // Prefill with the installed name when reinstalling, so a previously
             // customized name survives a reinstall instead of resetting to the IPA name.
@@ -220,7 +221,7 @@ final class UserCustomizationOperation: BasePipelineOperation<InstallAppOperatio
             }
         }
 
-        if UserDefaults.standard.customizeAppIcon {
+        if false && UserDefaults.standard.customizeAppIcon {
             self.setProgress(85)
             if let iconURL = try await handler.resolveAppIconCustomization(appName: targetAppBundle.name) {
                 context.alternateIconMode = .set(iconURL)
