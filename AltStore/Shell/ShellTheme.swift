@@ -20,6 +20,7 @@ enum ShellAccent: String, CaseIterable, Sendable
     case blue
     case green
     case pink
+    case black
 
     var color: UIColor
     {
@@ -30,6 +31,12 @@ enum ShellAccent: String, CaseIterable, Sendable
         case .blue: return UIColor(hex: 0x3B82F6)
         case .green: return UIColor(hex: 0x22C55E)
         case .pink: return UIColor(hex: 0xEC4899)
+        case .black:
+            // 黑色主题：按钮/选中态黑色，界面背景保持原样。
+            // 深色模式下纯黑按钮会融进背景，反转为白色保证看得见。
+            return UIColor { trait in
+                trait.userInterfaceStyle == .dark ? .white : .black
+            }
         }
     }
 
@@ -42,6 +49,7 @@ enum ShellAccent: String, CaseIterable, Sendable
         case .blue: return NSLocalizedString("Blue", comment: "")
         case .green: return NSLocalizedString("Green", comment: "")
         case .pink: return NSLocalizedString("Pink", comment: "")
+        case .black: return NSLocalizedString("Black", comment: "")
         }
     }
 }
@@ -155,6 +163,15 @@ enum ShellTheme
     // MARK: - Colors
 
     static var accentColor: UIColor { accent.color }
+
+    /// 主按钮文字色：黑色主题深色模式按钮反白，文字随之反黑。
+    static var onAccentColor: UIColor
+    {
+        guard accent == .black else { return .white }
+        return UIColor { trait in
+            trait.userInterfaceStyle == .dark ? .black : .white
+        }
+    }
 
     /// Translucent accent, used for the "Renew All" pill background.
     static var accentBackground: UIColor { accent.color.withAlphaComponent(0.16) }

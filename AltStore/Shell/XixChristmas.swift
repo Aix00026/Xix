@@ -528,8 +528,8 @@ final class XixCrystalBallViewController: UIViewController
 
         var config = UIButton.Configuration.filled()
         config.cornerStyle = .capsule
-        config.baseBackgroundColor = .black
-        config.baseForegroundColor = .white
+        config.baseBackgroundColor = ShellTheme.accentColor
+        config.baseForegroundColor = ShellTheme.onAccentColor
         config.contentInsets = NSDirectionalEdgeInsets(
             top: 12, leading: 28, bottom: 12, trailing: 28)
         drawButton.configuration = config

@@ -271,10 +271,16 @@ enum XixLoginRoute
         debugLog("[XixLoginRoute] saved client config overrides from \(base.host ?? serverURLString)")
     }
 
-    /// 登录前预检：远程模式但服务器列表为空时先同步。
+    /// 登录前预检：默认走远程线路，不用本机验证（本机验证
+    /// 第一步取数据常 401）。已存的本机验证设置也先切远程，
+    /// 本机只在多轮远程都失败后作最后一轮。服务器列表为空先同步。
     static func preflight() async
     {
-        guard !UserDefaults.standard.useOnDeviceAnisette else { return }
+        if UserDefaults.standard.useOnDeviceAnisette
+        {
+            UserDefaults.standard.useOnDeviceAnisette = false
+            UserDefaults.standard.disableAnisetteRotation = true
+        }
         let servers = await AnisetteServersManager.shared.getActiveServerURLs()
         guard servers.isEmpty else { return }
         let source = UserDefaults.standard.menuAnisetteList

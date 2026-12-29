@@ -47,6 +47,7 @@ struct CertificatesView: View {
     @State private var privateKeyTextInput   = ""
     
     @State private var deleteLocalOnRevoke: Bool = true
+    @State private var pickerCoordinator: CertPickerCoordinator? = nil
     
     @State private var certificateToRevoke:      ALTX509Certificate? = nil
     @State private var certificateToDelete:      ALTX509Certificate? = nil
@@ -236,39 +237,6 @@ struct CertificatesView: View {
                 Text("This will clear the locally stored private key of this certificate.\n\nName: \(cert.name)\nS/N: \(cert.serialNumber)")
             }
         }
-        #if !os(tvOS)
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: fileImportMode == .certificate ? allowedImportTypes : allowedKeyImportTypes,
-            allowsMultipleSelection: fileImportMode == .certificate
-        ) { result in
-            switch result {
-            case .success(let urls):
-                switch fileImportMode {
-                case .certificate:
-                    // 立刻同步复制到临时目录：security-scoped 地址在
-                    // 选择器消失后很快失效，延迟 0.6 秒再复制正是
-                    // #115「选了文件没反应」的根因之一。
-                    let copied = urls.map { CertificatesViewModel.copyToTemporary($0) ?? $0 }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        viewModel.startBulkImport(urls: copied, alreadyCopied: true)
-                    }
-                case .privateKey:
-                    if let url = urls.first, let cert = certificateToAddKeyFor {
-                        _ = url.startAccessingSecurityScopedResource()
-                        defer { url.stopAccessingSecurityScopedResource() }
-                        do {
-                            viewModel.importPrivateKey(data: try Data(contentsOf: url), for: cert)
-                        } catch {
-                            viewModel.errorMessage = "私钥文件读不了，请重新选择。"
-                        }
-                    }
-                }
-            case .failure(let error):
-                viewModel.errorMessage = "没选上文件，请重新选择。"
-            }
-        }
-        #endif
         .sheet(item: $keyTextImportItem) { item in
             PrivateKeyTextInputView(
                 text: $privateKeyTextInput,
@@ -354,7 +322,19 @@ struct CertificatesView: View {
         certificateToAddKeyFor = cert
         fileImportMode = .privateKey
         #if !os(tvOS)
-        showFileImporter = true
+        let coordinator = CertPickerCoordinator { urls in
+            guard let url = urls.first else { return }
+            do {
+                viewModel.importPrivateKey(data: try Data(contentsOf: url), for: cert)
+            } catch {
+                viewModel.presentImportAlert(title: "导入诊断", message: "私钥文件读不了：\(CertificatesViewModel.errorText(error))")
+            }
+        } onCancel: {}
+        pickerCoordinator = coordinator
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: allowedKeyImportTypes, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = coordinator
+        (presentingViewController ?? UIApplication.shared.topViewController())?.present(picker, animated: true)
         #else
         guard let topVC = presentingViewController ?? UIApplication.shared.topViewController() else { return }
         TVWebFileTransferManager.shared.startImport(
@@ -377,7 +357,31 @@ struct CertificatesView: View {
     private func importCertificatesAction() {
         fileImportMode = .certificate
         #if !os(tvOS)
-        showFileImporter = true
+        // 原生选择器 asCopy：系统直接把文件复制进沙盒，不再有
+        // security-scoped 授权失效；回调必记诊断，绝不静默。
+        // SwiftUI .fileImporter + 多个 .alert 在 #116 互相吞弹窗，
+        // 选完文件密码框和结果框都不出现，故全走 UIKit。
+        viewModel.importLog = []
+        viewModel.logImport("已点导入证书，打开文件选择器")
+        let coordinator = CertPickerCoordinator { urls in
+            viewModel.logImport("收到 \(urls.count) 个文件：\(urls.map { "\($0.lastPathComponent)[\($0.pathExtension.isEmpty ? "无扩展名" : $0.pathExtension)]" }.joined(separator: "、"))")
+            if urls.isEmpty {
+                viewModel.presentImportAlert(title: "导入诊断", message: viewModel.importLog.joined(separator: "\n") + "\n没收到文件，已取消或选择失败。")
+                return
+            }
+            viewModel.startBulkImport(urls: urls, alreadyCopied: true)
+        } onCancel: {
+            viewModel.logImport("用户取消选择文件")
+        }
+        pickerCoordinator = coordinator
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: allowedImportTypes, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = coordinator
+        guard let presenter = presentingViewController ?? UIApplication.shared.topViewController() else {
+            viewModel.presentImportAlert(title: "导入诊断", message: "文件选择器打不开：找不到顶层页面。")
+            return
+        }
+        presenter.present(picker, animated: true)
         #else
         guard let topVC = presentingViewController ?? UIApplication.shared.topViewController() else { return }
         TVWebFileTransferManager.shared.startImport(
@@ -466,5 +470,22 @@ private struct CreateCertificateSheetView: View {
                 }
             }
         }
+    }
+}
+
+
+/// 原生文件选择器回调（asCopy 模式文件已复制进沙盒）。
+final class CertPickerCoordinator: NSObject, UIDocumentPickerDelegate {
+    private let onPick: ([URL]) -> Void
+    private let onCancel: () -> Void
+    init(onPick: @escaping ([URL]) -> Void, onCancel: @escaping () -> Void) {
+        self.onPick = onPick
+        self.onCancel = onCancel
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        onPick(urls)
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        onCancel()
     }
 }

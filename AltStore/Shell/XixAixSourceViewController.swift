@@ -17,8 +17,8 @@ import CoreData
 
 enum XixSourceUI
 {
-    /// 源页固定蓝主题（不随「外观」里的强调色变化）。
-    static let blue = UIColor(hex: 0x3B82F6)
+    /// 跟随外面主题选的颜色（选啥色就啥色，含黑色主题）。
+    static var blue: UIColor { ShellTheme.accentColor }
 
     static func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light)
     {
@@ -40,8 +40,8 @@ enum XixSourceUI
     {
         var config = UIButton.Configuration.filled()
         config.title = title
-        config.baseBackgroundColor = .black
-        config.baseForegroundColor = .white
+        config.baseBackgroundColor = ShellTheme.accentColor
+        config.baseForegroundColor = ShellTheme.onAccentColor
         config.cornerStyle = .capsule
         config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in

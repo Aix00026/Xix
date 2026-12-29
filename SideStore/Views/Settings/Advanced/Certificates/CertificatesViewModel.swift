@@ -8,6 +8,7 @@
 
 import SwiftUI
 import SideSign
+import UIKit
 
 struct PendingImport {
     let url: URL
@@ -81,6 +82,54 @@ class CertificatesViewModel: ObservableObject {
         return pendingImports[currentImportIndex].filename
     }
     
+    /// 导入全程诊断日志：收到几个文件、每个类型、卡在哪一步、
+    /// 错误原文。绝不静默失败，最后用原生弹窗整段给用户看。
+    var importLog: [String] = []
+    func logImport(_ line: String) { importLog.append(line) }
+    static func errorText(_ error: Error) -> String
+    {
+        let ns = error as NSError
+        return "\(error.localizedDescription)（\(ns.domain) \(ns.code)）"
+    }
+    /// 原生弹窗：SwiftUI 同一视图挂多个 .alert 会互相吞掉，
+    /// #116 密码框/结果框都不出现就是这个原因，导入全走 UIKit。
+    func presentImportAlert(title: String, message: String)
+    {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard let top = UIApplication.shared.topViewController() else { return }
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "知道了", style: .cancel))
+            top.present(alert, animated: true)
+        }
+    }
+    func presentPasswordPrompt(errorText: String? = nil)
+    {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard let top = UIApplication.shared.topViewController() else {
+                self.logImport("密码框弹出失败：找不到顶层页面")
+                self.presentImportAlert(title: "导入诊断", message: self.importLog.joined(separator: "\n"))
+                return
+            }
+            let alert = UIAlertController(
+                title: "输入证书密码",
+                message: errorText ?? "输入密码解密证书文件。\n文件：\(self.currentImportFilename)",
+                preferredStyle: .alert)
+            alert.addTextField { field in
+                field.isSecureTextEntry = true
+                field.placeholder = "密码"
+            }
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                self.cancelImport()
+            })
+            alert.addAction(UIAlertAction(title: "导入", style: .default) { _ in
+                self.importPasswordInput = alert.textFields?.first?.text ?? ""
+                self.submitImportPassword()
+            })
+            top.present(alert, animated: true)
+            self.logImport("已弹出密码框：\(self.currentImportFilename)")
+        }
+    }
+
     var lastUsedPassword = ""
     var importedSerialsThisBatch = [String: (hasPrivateKey: Bool, filename: String)]()
     var session: ALTAppleAPISession?
@@ -207,6 +256,11 @@ class CertificatesViewModel: ObservableObject {
     }
     
     func startBulkImport(urls: [URL], alreadyCopied: Bool = false) {
+        if importLog.isEmpty || urls.count != pendingImports.count {
+            // 新一批导入重新记日志（回调已先记收到文件时保留）。
+            if !importLog.contains(where: { $0.hasPrefix("收到") }) { importLog = [] }
+        }
+        logImport("开始处理 \(urls.count) 个文件：\(urls.map { "\($0.lastPathComponent)[\($0.pathExtension.isEmpty ? "无扩展名" : $0.pathExtension)]" }.joined(separator: "、"))")
         // Xix: 支持 zip 证书包，自动解出 p12 + 描述文件 + 密码文件。
         // 先把选中的文件复制到本机临时目录再处理：文件选择器给的是
         // security-scoped 地址，弹密码框等异步步骤之后再读原地址
@@ -216,12 +270,16 @@ class CertificatesViewModel: ObservableObject {
         for url in urls {
             // zip 也先复制再解压：直接解 security-scoped 原地址，
             // 选择器消失后授权失效，解压必失败且以前不报原因。
-            let local = alreadyCopied ? url : (Self.copyToTemporary(url) ?? url)
+            let copiedURL = alreadyCopied ? url : Self.copyToTemporary(url)
+            if copiedURL == nil { logImport("\(url.lastPathComponent)：复制到临时目录失败，改读原地址") }
+            let local = copiedURL ?? url
             if local.pathExtension.lowercased() == "zip" {
                 let result = Self.expandCertificateZipDetailed(local)
                 if let error = result.error {
                     expandErrors.append("\(url.lastPathComponent)：\(error)")
+                    logImport("\(url.lastPathComponent)：zip 解压失败，\(error)")
                 } else {
+                    logImport("\(url.lastPathComponent)：zip 解出 \(result.files.count) 个文件：\(result.files.map(\.lastPathComponent).joined(separator: "、"))")
                     expanded.append(contentsOf: result.files)
                 }
             } else {
@@ -237,6 +295,9 @@ class CertificatesViewModel: ObservableObject {
                 if let text = try? String(contentsOf: url, encoding: .utf8),
                    let pwd = Self.parsePasswordText(text) {
                     self.lastUsedPassword = pwd
+                    logImport("\(url.lastPathComponent)：已读到密码文件（不显示密码）")
+                } else {
+                    logImport("\(url.lastPathComponent)：密码文件读不出密码")
                 }
             }
         }
@@ -244,11 +305,11 @@ class CertificatesViewModel: ObservableObject {
             ["p12", "pfx", "pkcs12", "der", "cer", "crt", "pem", "mobileprovision"].contains($0.pathExtension.lowercased())
         }
         if importable.isEmpty {
-            self.errorMessage = expandErrors.isEmpty
-                ? "没有找到可导入的证书文件，请选择 p12、描述文件或证书 zip 包。"
-                : expandErrors.joined(separator: "\n")
+            logImport("没有可导入文件，展开后共 \(expanded.count) 个：\(expanded.map(\.lastPathComponent).joined(separator: "、"))")
+            presentImportAlert(title: "导入诊断", message: importLog.joined(separator: "\n"))
             return
         }
+        logImport("可导入 \(importable.count) 个：\(importable.map(\.lastPathComponent).joined(separator: "、"))")
         self.pendingImports     = importable.map { PendingImport(url: $0, filename: $0.lastPathComponent) }
         self.currentImportIndex = 0
         self.importSuccessCount = 0
@@ -270,20 +331,27 @@ class CertificatesViewModel: ObservableObject {
         _ = pending.url.startAccessingSecurityScopedResource()
         defer { pending.url.stopAccessingSecurityScopedResource() }
         
-        guard let certData = try? Data(contentsOf: pending.url) else {
-            failedImportsList.append("\(pending.filename)：文件读不了")
+        let certData: Data
+        do {
+            certData = try Data(contentsOf: pending.url)
+            logImport("\(pending.filename)：读取成功，\(certData.count) 字节，类型 \(pending.url.pathExtension)")
+        } catch {
+            logImport("\(pending.filename)：文件读取失败，\(Self.errorText(error))")
+            failedImportsList.append("\(pending.filename)：文件读不了（\(Self.errorText(error))）")
             importFailedCount += 1
             currentImportIndex += 1
             processNextImport()
             return
         }
-        
+
         if pending.url.pathExtension.lowercased() == "mobileprovision" {
             do {
                 _ = try ProfileManager.shared.importProfile(data: certData)
                 importSuccessCount += 1
+                logImport("\(pending.filename)：描述文件导入成功")
             } catch {
-                failedImportsList.append("\(pending.filename)：描述文件导入失败")
+                logImport("\(pending.filename)：描述文件导入失败，\(Self.errorText(error))")
+                failedImportsList.append("\(pending.filename)：描述文件导入失败（\(Self.errorText(error))）")
                 importFailedCount += 1
             }
             currentImportIndex += 1
@@ -326,7 +394,8 @@ class CertificatesViewModel: ObservableObject {
                     return
                 } catch ALTCertificateError.decryptionFailed {
                 } catch {
-                    failedImportsList.append("\(pending.filename)：导入失败，密码可能不对或文件已损坏")
+                    logImport("\(pending.filename)：导入失败，\(Self.errorText(error))")
+                    failedImportsList.append("\(pending.filename)：导入失败（\(Self.errorText(error))）")
                     importFailedCount += 1
                     currentImportIndex += 1
                     processNextImport()
@@ -351,15 +420,13 @@ class CertificatesViewModel: ObservableObject {
                 processNextImport()
                 return
             } catch ALTCertificateError.decryptionFailed {
-                // 等选文件器完全消失再弹密码框，否则 SwiftUI 会吞掉弹窗。
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                    self.importPasswordInput         = ""
-                    self.importPasswordError         = nil
-                    self.showPasswordPromptForImport = true
-                }
+                logImport("\(pending.filename)：p12 需要密码，准备弹密码框")
+                importPasswordInput = ""
+                presentPasswordPrompt()
                 return
             } catch {
-                failedImportsList.append("\(pending.filename)：导入失败，密码可能不对或文件已损坏")
+                logImport("\(pending.filename)：p12 解析失败，\(Self.errorText(error))")
+                failedImportsList.append("\(pending.filename)：导入失败（\(Self.errorText(error))）")
                 importFailedCount += 1
                 currentImportIndex += 1
                 processNextImport()
@@ -367,6 +434,7 @@ class CertificatesViewModel: ObservableObject {
             }
         }
         
+        logImport("\(pending.filename)：不支持的类型，跳过")
         failedImportsList.append("\(pending.filename)：不支持这个文件，请选 p12、描述文件或证书 zip 包")
         importFailedCount += 1
         currentImportIndex += 1
@@ -407,12 +475,11 @@ class CertificatesViewModel: ObservableObject {
             currentImportIndex += 1
             processNextImport()
         } catch ALTCertificateError.decryptionFailed {
-            // 错误写回密码框重试，不弹第二个 alert 与密码框抢弹窗。
-            self.importPasswordError = "密码不正确，改一下再点导入。文件：\(pending.filename)"
-            self.showPasswordPromptForImport = true
+            logImport("\(pending.filename)：密码不正确，重新弹密码框")
+            presentPasswordPrompt(errorText: "密码不正确，改一下再点导入。\n文件：\(pending.filename)")
         } catch {
-            self.showPasswordPromptForImport = false
-            failedImportsList.append("\(pending.filename)：导入失败，密码可能不对或文件已损坏")
+            logImport("\(pending.filename)：密码导入失败，\(Self.errorText(error))")
+            failedImportsList.append("\(pending.filename)：导入失败（\(Self.errorText(error))）")
             importFailedCount += 1
             currentImportIndex += 1
             processNextImport()
@@ -430,9 +497,8 @@ class CertificatesViewModel: ObservableObject {
     }
     
     private func showImportSummaryAlert() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            self.showImportSummary = true
-        }
+        logImport("导入结束：成功 \(importSuccessCount)，失败 \(importFailedCount)")
+        presentImportAlert(title: "导入结果", message: importLog.joined(separator: "\n"))
     }
 
     /// 把 security-scoped 的选中文件复制到临时目录，返回副本地址。

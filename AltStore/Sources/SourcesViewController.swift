@@ -1450,8 +1450,8 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
         for (index, button) in categoryButtons.enumerated()
         {
             let selected = Category.allCases[index] == selectedCategory
-            button.configuration?.baseBackgroundColor = selected ? .black : ShellTheme.card
-            button.configuration?.baseForegroundColor = selected ? .white : ShellTheme.primaryText
+            button.configuration?.baseBackgroundColor = selected ? ShellTheme.accentColor : ShellTheme.card
+            button.configuration?.baseForegroundColor = selected ? ShellTheme.onAccentColor : ShellTheme.primaryText
         }
     }
 }
@@ -1900,8 +1900,8 @@ private final class XixAixAppCell: UITableViewCell
             getButton.isEnabled = true
             getButton.alpha = 1
             getButton.configuration?.title = "获取"
-            getButton.configuration?.baseBackgroundColor = .black
-            getButton.configuration?.baseForegroundColor = .white
+            getButton.configuration?.baseBackgroundColor = ShellTheme.accentColor
+            getButton.configuration?.baseForegroundColor = ShellTheme.onAccentColor
         case .installed:
             getButton.isEnabled = false
             getButton.alpha = 1
@@ -1913,7 +1913,7 @@ private final class XixAixAppCell: UITableViewCell
             getButton.alpha = 1
             getButton.configuration?.title = "\(Int((fraction * 100).rounded()))%"
             getButton.configuration?.baseBackgroundColor = XixSourceUI.blue
-            getButton.configuration?.baseForegroundColor = .white
+            getButton.configuration?.baseForegroundColor = ShellTheme.onAccentColor
         }
     }
 }

@@ -1690,3 +1690,4 @@
 "Xix is unable to reach the device endpoint:\n%@\n\nPlease check Connection Settings on the Me tab." = "Xix 无法连接设备端点：\n%@\n\n请检查「我的」里的连接设置。";
 "Xix was denied permission to launch %@." = "Xix 没有权限启动 %@。";
 "Xix's shared app group “%@” could not be accessed." = "无法访问 Xix 的共享 App Group“%@”。";
+"Black" = "黑色";
