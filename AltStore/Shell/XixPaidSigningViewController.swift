@@ -85,6 +85,44 @@ final class XixPaidSigningViewController: UITableViewController
         ProfileManager.shared.isProfileReadyToSign(profile)
     }
 
+    /// 真校验可用才绿点：描述文件未过期 + 配对证书存在
+    /// + 私钥数据非空且钥匙串里真有私钥。任一不满足红点。
+    private func isUsable(_ profile: ALTProvisioningProfile) -> Bool
+    {
+        guard profile.expirationDate > Date(),
+              let cert = ProfileManager.shared.getMatchingCertificate(for: profile),
+              !cert.privateKey.isEmpty
+        else { return false }
+        return ProfileManager.shared.hasPrivateKey(for: cert.serialNumber, certData: cert.data)
+    }
+
+    /// 状态点（绿=可用，红=过期/异常）；选中时点右边带勾。
+    private func statusAccessory(usable: Bool, selected: Bool) -> UIView
+    {
+        let dot = UIView()
+        dot.backgroundColor = usable ? .systemGreen : .systemRed
+        dot.layer.cornerRadius = 5
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: 10),
+            dot.heightAnchor.constraint(equalToConstant: 10),
+        ])
+
+        let stack = UIStackView(arrangedSubviews: [dot])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 8
+
+        if selected
+        {
+            let check = UIImageView(image: UIImage(systemName: "checkmark"))
+            check.tintColor = ShellTheme.accentColor
+            check.preferredSymbolConfiguration = UIImage.SymbolConfiguration(weight: .semibold)
+            stack.addArrangedSubview(check)
+        }
+        return stack
+    }
+
     private func statusText(for profile: ALTProvisioningProfile) -> String
     {
         if profile.expirationDate <= Date() { return "描述文件已过期" }
@@ -125,6 +163,7 @@ final class XixPaidSigningViewController: UITableViewController
         let cell = tableView.dequeueReusableCell(withIdentifier: "Cell", for: indexPath)
         var content = cell.defaultContentConfiguration()
         cell.accessoryType = .none
+        cell.accessoryView = nil
         cell.selectionStyle = .default
 
         cell.tintColor = ShellTheme.accentColor
@@ -145,15 +184,10 @@ final class XixPaidSigningViewController: UITableViewController
             let profile = profiles[indexPath.row]
             content.text = profile.name
             content.secondaryText = statusText(for: profile)
-            if isReady(profile)
-            {
-                if XixPaidSigning.isPaidModeSelected,
-                   XixPaidSigning.selectedProfileUUID == profile.uuid
-                {
-                    cell.accessoryType = .checkmark
-                }
-            }
-            else
+            let selected = XixPaidSigning.isPaidModeSelected
+                && XixPaidSigning.selectedProfileUUID == profile.uuid
+            cell.accessoryView = statusAccessory(usable: isUsable(profile), selected: selected)
+            if !isReady(profile)
             {
                 cell.selectionStyle = .none
                 content.textProperties.color = .secondaryLabel
