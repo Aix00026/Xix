@@ -644,7 +644,7 @@
 "Install App" = "安装应用";
 "Install IPA" = "安装 IPA";
 "Install and refresh apps using an on-device local loopback VPN tunnel." = "通过设备本地回环 VPN 隧道安装并刷新应用。";
-"Install from URL" = "从 URL 安装";
+"Install from URL" = "从链接中安装";
 "Installed" = "已安装";
 "Interactive" = "交互式";
 "Internal App Cache" = "内部应用缓存";

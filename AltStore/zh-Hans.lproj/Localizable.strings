@@ -463,7 +463,7 @@
 "Enter Pairing PIN" = "输入配对 PIN";
 "Enter a custom name for '%@', or keep the original name." = "为“%@”输入自定义名称，或保留原名称。";
 "Enter a new name for this item:" = "为该项目输入新名称：";
-"Enter a source's URL below, or add one of the recommended sources." = "在下方输入来源的 URL，或添加一个推荐的来源。";
+"Enter a source's URL below, or add one of the recommended sources." = "在下方输入来源链接。";
 "Enter the 6-digit code displayed on your Apple TV / device screen." = "输入 Apple TV / 设备屏幕上显示的 6 位验证码。";
 "Enter the URL of the .ipa file to install." = "输入要安装的 .ipa 文件 URL。";
 "Enter the password to decrypt the imported certificate file.\n\nFile: %@" = "输入密码以解密导入的证书文件。\n\n文件：%@";
@@ -648,7 +648,7 @@
 "Install App" = "安装应用";
 "Install IPA" = "安装 IPA";
 "Install and refresh apps using an on-device local loopback VPN tunnel." = "通过设备本地回环 VPN 隧道安装并刷新应用。";
-"Install from URL" = "从 URL 安装";
+"Install from URL" = "从链接中安装";
 "Installed" = "已安装";
 "Interactive" = "交互式";
 "Internal App Cache" = "内部应用缓存";

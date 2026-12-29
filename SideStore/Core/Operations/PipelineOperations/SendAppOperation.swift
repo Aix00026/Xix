@@ -27,14 +27,7 @@ final class SendAppOperation: BasePipelineOperation<InstallAppOperationContext, 
             throw OperationError.invalidParameters("SendAppOperation.main: self.resignedAppBundle is nil")
         }
 
-        // Xix 付费证书：安装走 InstallAppOperation 的 OTA 系统弹窗，
-        // 这里绝不能先走 AFC 隧道写入——之前付费安装报 VPN/隧道错
-        // 就是卡在这一步，OTA 根本没机会执行。
-        if self.context.isXixPaidSigning || self.context.overrideProvisioningProfile != nil {
-            debugLog("[SendAppOperation] Xix paid signing: skip AFC tunnel, OTA install next")
-            self.setProgress(100)
-            return resignedAppBundle
-        }
+        // Xix 付费证书同样走配对 AFC 写入（本地 OTA 因 HTTPS 要求必失败）。
 
         let bundleIdentifier = self.context.targetBundleIdentifier
         let appURL = resignedAppBundle.fileURL

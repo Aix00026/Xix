@@ -25,7 +25,6 @@ extension AddSourceViewController
     {
         case add
         case preview
-        case recommended
     }
     
     private enum ReuseID: String
@@ -64,11 +63,7 @@ class AddSourceViewController: UICollectionViewController
     private lazy var dataSource = self.makeDataSource()
     private lazy var addSourceDataSource = self.makeAddSourceDataSource()
     private lazy var sourcePreviewDataSource = self.makeSourcePreviewDataSource()
-    private lazy var recommendedSourcesDataSource = self.makeRecommendedSourcesDataSource()
     
-    private var fetchRecommendedSourcesOperation: UpdateKnownSourcesOperation?
-    private var fetchRecommendedSourcesResult: Result<Void, Error>?
-    private var _fetchRecommendedSourcesContext: NSManagedObjectContext?
     
     private let viewModel = ViewModel()
     private var cancellables: Set<AnyCancellable> = []
@@ -104,15 +99,6 @@ class AddSourceViewController: UICollectionViewController
         self.startPipeline()
     }
     
-    override func viewWillAppear(_ animated: Bool)
-    {
-        super.viewWillAppear(animated)
-        
-        if self.fetchRecommendedSourcesOperation == nil
-        {
-            self.fetchRecommendedSources()
-        }
-    }
 }
 
 private extension AddSourceViewController
@@ -172,25 +158,6 @@ private extension AddSourceViewController
                 let layoutSection = NSCollectionLayoutSection.list(using: configuration, layoutEnvironment: layoutEnvironment)
                 return layoutSection
                 
-            case .recommended:
-                var configuration = UICollectionLayoutListConfiguration(appearance: .grouped)
-                #if !os(tvOS)
-                configuration.showsSeparators = false
-                #endif
-                configuration.backgroundColor = .clear
-                
-                switch self.fetchRecommendedSourcesResult
-                {
-                case nil:
-                    configuration.headerMode = .supplementary
-                    configuration.footerMode = .supplementary
-                    
-                case .failure: configuration.footerMode = .supplementary
-                case .success: configuration.headerMode = .supplementary
-                }
-                
-                let layoutSection = NSCollectionLayoutSection.list(using: configuration, layoutEnvironment: layoutEnvironment)
-                return layoutSection
             }
         }, configuration: layoutConfig)
         
@@ -199,9 +166,7 @@ private extension AddSourceViewController
     
     func makeDataSource() -> CompositeCollectionViewPrefetchingDataSource<Source, UIImage>
     {
-        let dataSource = CompositeCollectionViewPrefetchingDataSource<Source, UIImage>(dataSources: [self.addSourceDataSource, 
-                                                                                                        self.sourcePreviewDataSource,
-                                                                                                        self.recommendedSourcesDataSource])
+        let dataSource = CompositeCollectionViewPrefetchingDataSource<Source, UIImage>(dataSources: [self.addSourceDataSource, self.sourcePreviewDataSource])
         dataSource.proxy = self
         return dataSource
     }
@@ -263,32 +228,6 @@ private extension AddSourceViewController
         return dataSource
     }
     
-    func makeRecommendedSourcesDataSource() -> ArrayCollectionViewPrefetchingDataSource<Source, UIImage>
-    {
-        let dataSource = ArrayCollectionViewPrefetchingDataSource<Source, UIImage>(items: [])
-        dataSource.cellConfigurationHandler = { [weak self] cell, source, indexPath in
-            guard let self else { return }
-            
-            let cell = cell as! AppBannerCollectionViewCell
-            self.configure(cell, with: source)
-        }
-        dataSource.prefetchHandler = { (source, indexPath) in
-            guard let imageURL = source.effectiveIconURL else { return nil }
-            return try await ImagePipeline.shared.image(for: imageURL)
-        }
-        dataSource.prefetchCompletionHandler = { (cell, image, indexPath, error) in
-            let cell = cell as! AppBannerCollectionViewCell
-            cell.bannerView.iconImageView.isIndicatingActivity = false
-            cell.bannerView.iconImageView.image = image
-            
-            if let error = error
-            {
-                debugLog("Error loading image: \(error)")
-            }
-        }
-        
-        return dataSource
-    }
 }
 
 private extension AddSourceViewController
@@ -418,27 +357,6 @@ private extension AddSourceViewController
         .receive(on: RunLoop.main)
         .share() // Shares the upstream publisher with multiple subscribers
         
-        // Update recommended sources section when sources are added/removed
-        mergedNotificationPublisher
-            .compactMap { notification -> String? in
-                guard let source = notification.object as? Source,
-                      let context = source.managedObjectContext
-                else { return nil }
-                
-                let sourceID = context.performAndWait { source.identifier }
-                return sourceID
-            }
-            .compactMap { [dataSource = recommendedSourcesDataSource] sourceID -> IndexPath? in
-                guard let index = dataSource.items.firstIndex(where: { $0.identifier == sourceID }) else { return nil }
-                
-                let indexPath = IndexPath(item: index, section: Section.recommended.rawValue)
-                return indexPath
-            }
-            .sink { [weak self] indexPath in
-                // Added or removed a recommended source, so make sure to update its state.
-                self?.collectionView.reloadItems(at: [indexPath])
-            }
-            .store(in: &self.cancellables)
         
         // Update previews section when sources are added/removed
 //        mergedNotificationPublisher
@@ -680,95 +598,6 @@ private extension AddSourceViewController
         }
     }
     
-    func fetchRecommendedSources()
-    {
-        debugLog("[AddSourceViewController] Fetching recommended sources started (spinner shown)...")
-        // Closure instead of local function so we can capture `self` weakly.
-        let finish: (Result<[Source], Error>) -> Void = { [weak self] result in
-            self?.fetchRecommendedSourcesResult = result.map { _ in () }
-            
-            DispatchQueue.main.async {
-                do
-                {
-                    let sources = try result.get()
-                    debugLog("[AddSourceViewController] Recommended sources spinner stopped. Loaded \(sources.count) source(s) into list: \(sources.map { $0.name })")
-                    
-                    let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
-                    self?.recommendedSourcesDataSource.setItems(sources, with: [sectionUpdate])
-                }
-                catch
-                {
-                    debugLog("[AddSourceViewController] Recommended sources spinner stopped (failed: \(error.localizedDescription))")
-                    
-                    let sectionUpdate = CellContentChange(type: .update, sectionIndex: 0)
-                    self?.recommendedSourcesDataSource.setItems([], with: [sectionUpdate])
-                }
-            }
-        }
-        
-        self.fetchRecommendedSourcesOperation = AppManager.shared.updateKnownSources { [weak self] result in
-            switch result
-            {
-            case .failure(let error): finish(.failure(error))
-            case .success((let defaultSources, _)):
-                
-                // Don't show sources without a sourceURL.
-                let featuredSourceURLs = defaultSources.compactMap { $0.sourceURL }
-                
-                // This context is never saved, but keeps the managed sources alive.
-                let context = DatabaseManager.shared.persistentContainer.newBackgroundSavingViewContext()
-                self?._fetchRecommendedSourcesContext = context
-                
-                let dispatchGroup = DispatchGroup()
-                
-                var sourcesByURL = [URL: Source]()
-                var fetchError: Error?
-                
-                for sourceURL in featuredSourceURLs
-                {
-                    dispatchGroup.enter()
-                    
-                    do
-                    {
-                        _ = try AppManager.shared.fetchSource(sourceURL: sourceURL, managedObjectContext: context) { result in
-                            // Serialize access to sourcesByURL.
-                            context.performAndWait {
-                                switch result
-                                {
-                                case .failure(let error):
-                                    debugLog("Failed to load recommended source \(sourceURL.absoluteString): \(error.localizedDescription) \(error)")
-                                    
-                                case .success(let source):
-                                    sourcesByURL[source.sourceURL] = source
-                                }
-                                
-                                dispatchGroup.leave()
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        debugLog("Failed to start loading recommended source \(sourceURL.absoluteString): \(error.localizedDescription)")
-                        dispatchGroup.leave()
-                    }
-                }
-                
-                dispatchGroup.notify(queue: .main) {
-                    let sources = featuredSourceURLs.compactMap { sourcesByURL[$0] }
-                    
-                    if let error = fetchError, sources.isEmpty
-                    {
-                        finish(.failure(error))
-                    }
-                    else
-                    {
-                        finish(.success(sources))
-                    }
-                }
-            }
-        }
-    }
-    
     @IBAction func commitChanges(_ sender: UIBarButtonItem)
     {
         struct StagedSource: Hashable {
@@ -896,45 +725,6 @@ extension AddSourceViewController: UICollectionViewDelegateFlowLayout
             
             return footerView
                         
-        case (.recommended, UICollectionView.elementKindSectionHeader):
-            let headerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: kind, for: indexPath) as! UICollectionViewListCell
-            
-            var configuation = UIListContentConfiguration.groupedHeader()
-            configuation.text = NSLocalizedString("Recommended Sources", comment: "")
-            configuation.textProperties.color = .secondaryLabel
-            
-            headerView.contentConfiguration = configuation
-            
-            return headerView
-            
-        case (.recommended, UICollectionView.elementKindSectionFooter):
-            let footerView = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: ReuseID.placeholderFooter.rawValue, for: indexPath) as! PlaceholderCollectionReusableView
-            
-            footerView.placeholderView.stackView.spacing = 15
-            footerView.placeholderView.stackView.directionalLayoutMargins.top = 20
-            footerView.placeholderView.stackView.isLayoutMarginsRelativeArrangement = true
-            
-            if let result = self.fetchRecommendedSourcesResult, case .failure(let error) = result
-            {
-                footerView.placeholderView.textLabel.isHidden = false
-                footerView.placeholderView.textLabel.font = UIFont.preferredFont(forTextStyle: .headline)
-                footerView.placeholderView.textLabel.text = NSLocalizedString("Unable to Load Recommended Sources", comment: "")
-                
-                footerView.placeholderView.detailTextLabel.isHidden = false
-                footerView.placeholderView.detailTextLabel.text = error.localizedDescription
-                
-                footerView.placeholderView.activityIndicatorView.stopAnimating()
-            }
-            else
-            {
-                footerView.placeholderView.textLabel.isHidden = true
-                footerView.placeholderView.detailTextLabel.isHidden = true
-                
-                footerView.placeholderView.activityIndicatorView.startAnimating()
-            }
-            
-            return footerView
-            
         default: fatalError()
         }
     }

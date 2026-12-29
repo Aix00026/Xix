@@ -144,21 +144,18 @@ final class PipelineRunner: Sendable
         }
         
         /* Minimuxer Readiness Check */
-        // Xix: 付费证书签名安装走 OTA 系统弹窗，不需要配对/回环；
-        // 只有 Apple ID 签名才走配对隧道。
-        if XixPaidSigning.selectedReadyProfile() != nil {
-            debugLog("[PipelineRunner] Xix paid signing: skip minimuxer/pairing, OTA install")
-        } else {
-          do {
+        // Xix: 付费证书和 Apple ID 签名都走配对 AFC 安装。
+        // iOS OTA 要求 HTTPS，本地 HTTP 必被系统拒绝（无法连接 127.0.0.1），
+        // 不能再走本地 OTA；Feather 等签名工具同样靠配对隧道安装。
+        do {
             try await ensureMinimuxerReady()
-          } catch let opError as OperationError {
+        } catch let opError as OperationError {
             group.error = opError
             for operation in operations {
                 let elapsed = CFAbsoluteTimeGetCurrent() - group.operationStartTime
                 operation.logSummary(status: "FAILED", elapsed: elapsed, error: opError)
             }
             throw opError
-          }
         }
         
         group.progress.totalUnitCount = Int64(operations.count * 100)
