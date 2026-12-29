@@ -1302,19 +1302,8 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
 
     func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool
     {
-        // Pending entries can be swiped away; installed apps use Delete.
-        return selectedTab == .pending && !pendingApps.isEmpty
-    }
-
-    func tableView(_ tableView: UITableView, commit editingStyle: UITableViewCell.EditingStyle, forRowAt indexPath: IndexPath)
-    {
-        guard editingStyle == .delete, selectedTab == .pending else { return }
-        PendingIPAStore.shared.remove(pendingApps[indexPath.row])
-    }
-
-    func tableView(_ tableView: UITableView, titleForDeleteConfirmationButtonForRowAt indexPath: IndexPath) -> String?
-    {
-        return NSLocalizedString("Delete", comment: "")
+        // 待安装/已安装都不左滑删除；删除走长按菜单。
+        return false
     }
 
     // Section header: the "Installed Apps" / "Pending Apps" heading row,
