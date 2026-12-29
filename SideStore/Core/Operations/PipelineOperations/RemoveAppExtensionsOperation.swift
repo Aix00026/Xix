@@ -79,7 +79,11 @@ final class RemoveAppExtensionsOperation: BasePipelineOperation<InstallAppOperat
         
         let handler = self.context.handler.extensionRemovalHandler
         let decision: ExtensionRemovalDecision
-        if let preset = UserDefaults.standard.customizeAppExtensions.fixedDecision {
+        if self.context.isXixPaidSigning {
+            // Xix 付费证书没有免费 Apple ID 的 App ID 数量限制，
+            // 不弹扩展询问，保留全部扩展并用主描述文件签名。待真机验证。
+            decision = .keepAll(useMainProfile: true)
+        } else if let preset = UserDefaults.standard.customizeAppExtensions.fixedDecision {
             decision = preset
         } else {
             self.setProgress(50)
