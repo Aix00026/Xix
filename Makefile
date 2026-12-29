@@ -192,6 +192,16 @@ endif
 build:
 	@echo ">>>>>>>>> BUILD_CONFIG is set to '$(BUILD_CONFIG)', Building for $(BUILD_CONFIG) mode! <<<<<<<<<<"
 	@echo ""
+	@# Xix 图标：由 base64 文本源生成各尺寸（纯黑满铺、无白边），二进制 PNG 推不上去时靠这步
+	@if [ -f scripts/xix-icon-1024.png.b64 ]; then \
+		base64 -d -i scripts/xix-icon-1024.png.b64 -o /tmp/xix-icon-1024.png && \
+		for s in 20 29 40 50 57 58 60 72 76 80 87 100 114 120 144 152 167 180 1024; do \
+			sips -z $$s $$s /tmp/xix-icon-1024.png --out AltStore/Resources/Icons.xcassets/AppIcon.appiconset/$$s.png >/dev/null; \
+		done && \
+		for s in 256 512 1024; do \
+			sips -z $$s $$s /tmp/xix-icon-1024.png --out AltStore/Resources/Assets.xcassets/AppLogo.imageset/$$s.png >/dev/null; \
+		done && echo "Xix icon regenerated (black full-bleed, no white border)"; \
+	fi
 	@xcodebuild archive -archivePath ./openSSS \
 		$(COMMON_BUILD_SETTINGS)
 
