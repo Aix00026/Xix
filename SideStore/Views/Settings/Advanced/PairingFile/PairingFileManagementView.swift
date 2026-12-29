@@ -48,7 +48,7 @@ struct PairingFileManagementView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                activeProtocolSection
+                pairingStatusSection
                 pairingMethodsSection
                 statusCardSection
                 managementSection
@@ -121,78 +121,32 @@ struct PairingFileManagementView: View {
         }
     }
 
-    private var activeProtocolSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("当前配对方式")
-                .font(.shellSectionTitle)
-                .foregroundColor(Color.shellSecondaryText)
-                .padding(.horizontal, 4)
+    /// 顶部只显示真实配对状态：无线或电脑任一配对文件存在即已配对。
+    private var pairingStatusSection: some View {
+        let paired = wirelessPaired || computerPaired
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(paired ? Color.green : Color.gray)
+                .frame(width: 10, height: 10)
+                .shadow(color: (paired ? Color.green : Color.gray).opacity(0.8), radius: 4)
 
-            VStack(spacing: 0) {
-                HStack {
-                    Text("正在使用")
-                        .font(.system(size: 16))
-                        .foregroundColor(Color.shellPrimaryText)
+            Text("配对状态")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Color.shellPrimaryText)
 
-                    Spacer()
+            Spacer()
 
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(ledColor(for: viewModel.activeProtocol))
-                            .frame(width: 7, height: 7)
-                            .shadow(color: ledColor(for: viewModel.activeProtocol).opacity(0.8), radius: 3)
-
-                        Text(activeProtocolTagText(for: viewModel.activeProtocol))
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(Color.shellPrimaryText)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.shellCardHighlighted))
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 50)
-
-                Divider()
-                    .background(Color.settingsDivider)
-                    .padding(.horizontal, 16)
-
-                HStack {
-                    Text("优先使用")
-                        .font(.system(size: 16))
-                        .foregroundColor(Color.shellPrimaryText)
-
-                    Spacer()
-
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(effectivePreferred != nil ? ledColor(for: effectivePreferred!) : Color.gray)
-                            .frame(width: 7, height: 7)
-                            .shadow(color: (effectivePreferred != nil ? ledColor(for: effectivePreferred!) : Color.gray).opacity(0.8), radius: 3)
-
-                        Text(effectivePreferred != nil ? activeProtocolTagText(for: effectivePreferred!) : "无")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundColor(Color.shellPrimaryText)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(Color.shellCardHighlighted))
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 50)
-                .contextMenu {
-                    if effectivePreferred != nil {
-                        SwiftUI.Button(role: .destructive) {
-                            viewModel.clearPreferred()
-                        } label: {
-                            Label("取消优先", systemImage: "star.slash")
-                        }
-                    }
-                }
-            }
-            .background(Color.settingsRowBackground)
-            .cornerRadius(ShellSwiftUI.cardCornerRadius)
+            Text(paired ? "已配对" : "未配对")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(paired ? .green : Color.shellSecondaryText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(paired ? Color.green.opacity(0.18) : Color.shellCardHighlighted))
         }
+        .padding(.horizontal, 16)
+        .frame(height: 56)
+        .background(Color.settingsRowBackground)
+        .cornerRadius(ShellSwiftUI.cardCornerRadius)
     }
 
     private var effectivePreferred: PairingProtocol? {
