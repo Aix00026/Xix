@@ -516,7 +516,8 @@ final class WirelessPairViewModel: ObservableObject {
         debugLog("[WirelessPairViewModel] startPairing() starting advertisement with base path: '\(docsPath)'")
         isAdvertising = true
         pinCode = nil
-        endPairingCodeLiveActivity()
+        // 不要先 end 再 prewarm：end 是异步的，会把刚预建/复用的活动
+        // 一起结束掉，码到达时灵动岛空白。prewarm 自己会复用更新。
         // 前台先建灵动岛活动，码到达时只更新（后台新建会被系统拒，错误码 7）。
         if #available(iOS 16.2, *) { PairingCodeLiveActivityManager.shared.prewarm() }
         errorMessage = nil
@@ -593,7 +594,8 @@ final class WirelessPairViewModel: ObservableObject {
         debugLog("[WirelessPairViewModel] triggerPairing() initiating handshake to \(targetIp):\(targetPort), base path: '\(docsPath)'")
         isAdvertising = true
         pinCode = nil
-        endPairingCodeLiveActivity()
+        // 不要先 end 再 prewarm：end 是异步的，会把刚预建/复用的活动
+        // 一起结束掉，码到达时灵动岛空白。prewarm 自己会复用更新。
         // 前台先建灵动岛活动，码到达时只更新（后台新建会被系统拒，错误码 7）。
         if #available(iOS 16.2, *) { PairingCodeLiveActivityManager.shared.prewarm() }
         errorMessage = nil

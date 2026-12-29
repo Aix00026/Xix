@@ -50,13 +50,13 @@ final class PairingCodeLiveActivityManager {
     /// How long the code stays fresh before the system dims the activity.
     /// Pairing normally completes within seconds; the stale date only bounds
     /// a leaked activity if the app is killed mid-pairing.
-    private static let staleInterval: TimeInterval = 10 * 60
+    private static let staleInterval: TimeInterval = 30 * 60
 
     /// Safety net: if the pairing UI is gone (e.g. the user left the
     /// screen for Settings), nobody ends the activity when pairing
     /// finishes — end it after this long so a stale code never lingers
     /// in the island. Prompt ends (success/failure/cancel) cancel this.
-    private static let watchdogInterval: TimeInterval = 5 * 60
+    private static let watchdogInterval: TimeInterval = 30 * 60
 
     /// Notification identifier for the pairing-code fallback banner. A
     /// fixed identifier lets a newer code replace an older one, and lets
@@ -75,7 +75,11 @@ final class PairingCodeLiveActivityManager {
     /// 前台预建活动（占位码），配对开始时调用。
     func prewarm()
     {
-        guard activity == nil, Activity<PairingCodeAttributes>.activities.isEmpty else { return }
+        // 不要因为还有旧活动就放弃预建：开始配对时先 end()（异步结束）
+        // 紧接着 prewarm，旧活动还没从列表消失，旧写法直接 return，
+        // 结果码到达时（用户已在设置里、App 在后台）根本没有活动，
+        // 后台新建又被系统以 visibility（错误码 7）拒绝，灵动岛空白。
+        // 这里改为复用/更新已有活动，没有才新建。
         start(pinCode: "------", notify: false)
     }
 
@@ -84,6 +88,9 @@ final class PairingCodeLiveActivityManager {
     /// the local-notification fallback when notification permission is
     /// granted.
     func start(pinCode: String, notify: Bool = true) {
+        // 新一轮配对开始（预建占位）时清掉上一轮没显示成的码，
+        // 免得回前台把旧码又顶上灵动岛。
+        if pinCode == "------" { pendingPin = nil }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             lastStartFailure = NSLocalizedString("Live Activities are turned off for Xix. Turn them on in Settings to see the pairing code in the Dynamic Island.", comment: "")
             debugLog("[PairingCodeLiveActivity] Live Activities are disabled; not starting")
@@ -98,14 +105,28 @@ final class PairingCodeLiveActivityManager {
 
         // Adopt an activity from an earlier launch (or a previous start) so
         // we never stack two activities for the same pairing session.
-        if let existing = activity ?? Activity<PairingCodeAttributes>.activities.first {
+        if let existing = activity ?? Activity<PairingCodeAttributes>.activities.first,
+           existing.activityState == .active {
             activity = existing
             lastStartFailure = nil
-            Task { await existing.update(content) }
+            if pinCode == "------" {
+                Task { await existing.update(content) }
+            } else {
+                // 带提醒更新：码到达时灵动岛自动展开显示，用户在设置页
+                // 也能直接看到 6 位码，不用切回 Xix。
+                let alert = AlertConfiguration(
+                    title: "配对码",
+                    body: "\(pinCode)",
+                    sound: .default
+                )
+                Task { await existing.update(content, alertConfiguration: alert) }
+            }
             scheduleWatchdog()
             if notify { postPinNotification(pinCode: pinCode) }
             return
         }
+        // 已有活动已结束/被划掉时清掉引用，下面重新新建。
+        activity = nil
 
         do {
             activity = try Activity.request(attributes: PairingCodeAttributes(), content: content)
