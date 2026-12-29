@@ -144,7 +144,11 @@ final class PipelineRunner: Sendable
         }
         
         /* Minimuxer Readiness Check */
-        do {
+        // Xix: 付费证书签名安装走 OTA 系统弹窗，不需要配对/回环；
+        // 只有 Apple ID 签名才走配对隧道。
+        if XixPaidSigning.selectedReadyProfile() != nil {
+            debugLog("[PipelineRunner] Xix paid signing: skip minimuxer/pairing, OTA install")
+        } else do {
             try await ensureMinimuxerReady()
         } catch let opError as OperationError {
             group.error = opError

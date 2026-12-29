@@ -222,6 +222,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
     
+    // Xix: 后台下载完成唤醒，交给下载器收尾（进度不归零、不重下）。
+    func application(_ application: UIApplication,
+                     handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void)
+    {
+        XixFastDownloader.shared.backgroundCompletionHandler = completionHandler
+        _ = XixFastDownloader.shared.sessionForBackgroundEvents
+    }
+
     func applicationDidEnterBackground(_ application: UIApplication)
     {
         BackgroundServiceManager.ensureBackgroundServicesStarted()

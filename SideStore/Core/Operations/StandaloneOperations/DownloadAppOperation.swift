@@ -25,6 +25,7 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
     override func cancel() {
         super.cancel()
         self.activeDownloadTask?.cancel()
+        XixFastDownloader.shared.cancel(bundleID: self.bundleIdentifier)
     }
 
     init(app: AppProtocol, destinationURL: URL, context: InstallAppOperationContext) throws {
@@ -225,16 +226,9 @@ final class DownloadAppOperation: BasePipelineOperation<InstallAppOperationConte
     
     func downloadFile(from downloadURL: URL) async throws -> URL {
         debugLog("[DownloadAppOperation] download started: \(downloadURL)")
-        let fileURL: URL = try await withCheckedThrowingContinuation { continuation in
-            let delegate = DownloadProgressDelegate(progress: self.progress) { result in
-                continuation.resume(with: result)
-            }
-            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-            let task = session.downloadTask(with: downloadURL)
-            delegate.task = task
-            self.activeDownloadTask = task
-            task.resume()
-        }
+        // Xix: 镜像测速 + 多连接分片 + 后台断点续传。
+        let fileURL = try await XixFastDownloader.shared.download(
+            url: downloadURL, bundleID: self.bundleIdentifier, progress: self.progress)
         self.setProgress(75)
         return fileURL
     }
@@ -383,6 +377,14 @@ private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelega
         }
     }
     
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession)
+    {
+        DispatchQueue.main.async { [weak self] in
+            self?.backgroundCompletionHandler?()
+            self?.backgroundCompletionHandler = nil
+        }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let error = error {
             session.invalidateAndCancel()
@@ -397,5 +399,379 @@ private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelega
         hasResumed = true
         continuation?(result)
         continuation = nil
+    }
+}
+
+// MARK: - Xix 加速下载：镜像测速 + 多连接分片 + 后台断点续传 + 速度上报
+//
+// GitHub 直链自动生成 ghproxy 等镜像候选，并发探测选最快；支持
+// Range 且文件够大时 4 连接分片（后台 URLSession downloadTask，
+// 切后台继续下）；分片落盘在 Application Support，回来/重开只补
+// 没下完的分片，不从零重下。失败自动回退下一候选，最后直链。
+// 速度/进度写入 UserDefaults，下载中心直接读；暂停/继续走
+// task.suspend()/resume()。
+final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
+{
+    static let shared = XixFastDownloader()
+
+    private let lock = NSLock()
+    private var jobs: [String: Job] = [:]          // bundleID -> job
+    private var taskJob: [Int: String] = [:]       // taskIdentifier -> bundleID
+    var backgroundCompletionHandler: (() -> Void)?
+    var sessionForBackgroundEvents: URLSession { session }
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: "com.aix.xix.downloads")
+        config.sessionSendsLaunchEvents = true
+        config.isDiscretionary = false
+        config.httpMaximumConnectionsPerHost = 8
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }()
+
+    private final class Job: @unchecked Sendable
+    {
+        let bundleID: String
+        let key: String
+        var candidates: [URL]
+        var candidateIndex = 0
+        var totalSize: Int64 = 0
+        var chunkCount = 1
+        var chunkSizes: [Int64] = []
+        var chunkWritten: [Int64] = []
+        var remaining = 0
+        var tasks: [URLSessionDownloadTask] = []
+        var progress: Progress?
+        var completion: ((Result<URL, Error>) -> Void)?
+        var finished = false
+        var lastBytes: Int64 = 0
+        var lastTime = CFAbsoluteTimeGetCurrent()
+        var speed: Double = 0
+        init(bundleID: String, key: String, candidates: [URL]) {
+            self.bundleID = bundleID; self.key = key; self.candidates = candidates
+        }
+    }
+
+    // MARK: 速度/状态上报（下载中心读）
+    static func speedText(bundleID: String) -> String?
+    {
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "xix.dl.paused.\(bundleID)") { return "已暂停" }
+        let speed = defaults.double(forKey: "xix.dl.speed.\(bundleID)")
+        guard speed > 0 else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(speed), countStyle: .file) + "/s"
+    }
+
+    static func isPaused(bundleID: String) -> Bool
+    {
+        UserDefaults.standard.bool(forKey: "xix.dl.paused.\(bundleID)")
+    }
+
+    func pause(bundleID: String)
+    {
+        lock.lock(); let job = jobs[bundleID]; lock.unlock()
+        job?.tasks.forEach { $0.suspend() }
+        UserDefaults.standard.set(true, forKey: "xix.dl.paused.\(bundleID)")
+    }
+
+    func resume(bundleID: String)
+    {
+        lock.lock(); let job = jobs[bundleID]; lock.unlock()
+        job?.tasks.forEach { $0.resume() }
+        UserDefaults.standard.set(false, forKey: "xix.dl.paused.\(bundleID)")
+    }
+
+    func cancel(bundleID: String)
+    {
+        lock.lock(); let job = jobs[bundleID]; lock.unlock()
+        job?.tasks.forEach { $0.cancel() }
+        UserDefaults.standard.removeObject(forKey: "xix.dl.paused.\(bundleID)")
+        UserDefaults.standard.removeObject(forKey: "xix.dl.speed.\(bundleID)")
+    }
+
+    // MARK: 候选镜像
+    static func candidates(for url: URL) -> [URL]
+    {
+        let host = url.host ?? ""
+        let githubHosts = ["github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+        guard githubHosts.contains(host) else { return [url] }
+        let prefixes = [
+            "https://gh-proxy.com/",
+            "https://ghproxy.com/",
+            "https://mirror.ghproxy.com/",
+            "https://ghps.cc/",
+            "https://gh.llkk.cc/",
+            "https://ghproxy.net/",
+        ]
+        var result = prefixes.compactMap { URL(string: $0 + url.absoluteString) }
+        result.append(url)
+        return result
+    }
+
+    private func probe(_ url: URL) async -> (time: Double, size: Int64, ranges: Bool)?
+    {
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "HEAD"
+        let start = CFAbsoluteTimeGetCurrent()
+        do
+        {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+            let size = http.expectedContentLength
+            let ranges = (http.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes")
+            return (CFAbsoluteTimeGetCurrent() - start, size, ranges)
+        }
+        catch { return nil }
+    }
+
+    func download(url: URL, bundleID: String, progress: Progress) async throws -> URL
+    {
+        let candidates = Self.candidates(for: url)
+        var ordered = candidates
+        var probedSize: Int64 = 0
+        var probedRanges = false
+        if candidates.count > 1
+        {
+            let results = await withTaskGroup(of: (URL, (time: Double, size: Int64, ranges: Bool)?).self) { group in
+                for candidate in candidates { group.addTask { (candidate, await self.probe(candidate)) } }
+                var collected: [(URL, (time: Double, size: Int64, ranges: Bool)?)] = []
+                for await item in group { collected.append(item) }
+                return collected
+            }
+            let alive = results.filter { $0.1 != nil }.sorted { ($0.1?.time ?? 99) < ($1.1?.time ?? 99) }
+            if let best = alive.first
+            {
+                ordered = alive.map { $0.0 }
+                if !ordered.contains(url) { ordered.append(url) }
+                probedSize = best.1?.size ?? 0
+                probedRanges = best.1?.ranges ?? false
+                debugLog("[XixDL] fastest \(best.0.host ?? "") \(String(format: "%.2f", best.1?.time ?? 0))s size=\(probedSize) ranges=\(probedRanges)")
+            }
+        }
+        else if let single = await probe(url)
+        {
+            probedSize = single.size
+            probedRanges = single.ranges
+        }
+
+        let key = "\(bundleID)-\(abs(url.absoluteString.hashValue))"
+        return try await withCheckedThrowingContinuation { continuation in
+            let job = Job(bundleID: bundleID, key: key, candidates: ordered)
+            job.totalSize = probedSize
+            job.progress = progress
+            job.completion = { continuation.resume(with: $0) }
+            lock.lock(); jobs[bundleID] = job; lock.unlock()
+            UserDefaults.standard.set(false, forKey: "xix.dl.paused.\(bundleID)")
+            startCandidate(job, ranges: probedRanges)
+        }
+    }
+
+    private func directory(for job: Job) -> URL
+    {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("XixDownloads/\(job.key)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func startCandidate(_ job: Job, ranges: Bool)
+    {
+        guard job.candidateIndex < job.candidates.count else
+        {
+            finish(job, with: .failure(URLError(.cannotLoadFromNetwork)))
+            return
+        }
+        let url = job.candidates[job.candidateIndex]
+        let dir = directory(for: job)
+        let useChunks = ranges && job.totalSize > 8 * 1024 * 1024
+        job.chunkCount = useChunks ? 4 : 1
+        job.chunkSizes = []
+        job.chunkWritten = []
+        job.tasks = []
+        job.remaining = 0
+
+        for index in 0..<job.chunkCount
+        {
+            let start = useChunks ? job.totalSize * Int64(index) / Int64(job.chunkCount) : 0
+            let end = useChunks ? job.totalSize * Int64(index + 1) / Int64(job.chunkCount) - 1 : job.totalSize - 1
+            let expected = useChunks ? end - start + 1 : job.totalSize
+            job.chunkSizes.append(expected)
+            let partURL = dir.appendingPathComponent("part\(index)")
+            let existing = (try? FileManager.default.attributesOfItem(atPath: partURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+            if useChunks, existing == expected, expected > 0
+            {
+                job.chunkWritten.append(expected)
+                continue
+            }
+            job.chunkWritten.append(0)
+            job.remaining += 1
+
+            var request = URLRequest(url: url)
+            if useChunks { request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range") }
+            let task: URLSessionDownloadTask
+            if !useChunks, let resumeData = try? Data(contentsOf: dir.appendingPathComponent("resume.data")), !resumeData.isEmpty
+            {
+                task = session.downloadTask(withResumeData: resumeData)
+            }
+            else
+            {
+                task = session.downloadTask(with: request)
+            }
+            task.taskDescription = "\(job.bundleID)|\(index)"
+            job.tasks.append(task)
+            lock.lock(); taskJob[task.taskIdentifier] = job.bundleID; lock.unlock()
+            task.resume()
+        }
+        if job.remaining == 0 { merge(job) }
+    }
+
+    private func merge(_ job: Job)
+    {
+        let dir = directory(for: job)
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ipa")
+        do
+        {
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: output)
+            for index in 0..<job.chunkCount
+            {
+                let part = dir.appendingPathComponent("part\(index)")
+                let data = try Data(contentsOf: part)
+                handle.write(data)
+            }
+            try handle.close()
+            try? FileManager.default.removeItem(at: dir)
+            finish(job, with: .success(output))
+        }
+        catch
+        {
+            finish(job, with: .failure(error))
+        }
+    }
+
+    private func finish(_ job: Job, with result: Result<URL, Error>)
+    {
+        lock.lock()
+        guard !job.finished else { lock.unlock(); return }
+        job.finished = true
+        jobs.removeValue(forKey: job.bundleID)
+        lock.unlock()
+        UserDefaults.standard.removeObject(forKey: "xix.dl.speed.\(job.bundleID)")
+        UserDefaults.standard.removeObject(forKey: "xix.dl.paused.\(job.bundleID)")
+        job.completion?(result)
+        job.completion = nil
+    }
+
+    private func failCandidate(_ job: Job, error: Error)
+    {
+        job.tasks.forEach { $0.cancel() }
+        job.candidateIndex += 1
+        if job.candidateIndex < job.candidates.count
+        {
+            debugLog("[XixDL] candidate failed (\(error.localizedDescription)), fallback \(job.candidateIndex)")
+            startCandidate(job, ranges: false)
+        }
+        else
+        {
+            finish(job, with: .failure(error))
+        }
+    }
+
+    // MARK: URLSessionDownloadDelegate
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64)
+    {
+        guard let description = downloadTask.taskDescription,
+              let bundleID = description.split(separator: "|").first.map(String.init),
+              let index = description.split(separator: "|").last.flatMap({ Int($0) })
+        else { return }
+        lock.lock()
+        guard let job = jobs[bundleID], index < job.chunkWritten.count else { lock.unlock(); return }
+        job.chunkWritten[index] = totalBytesWritten
+        let written = job.chunkWritten.reduce(0, +)
+        let total = job.totalSize > 0 ? job.totalSize : totalBytesExpectedToWrite
+        let now = CFAbsoluteTimeGetCurrent()
+        let elapsed = now - job.lastTime
+        if elapsed >= 0.5
+        {
+            let instant = Double(max(written - job.lastBytes, 0)) / elapsed
+            job.speed = job.speed == 0 ? instant : job.speed * 0.6 + instant * 0.4
+            job.lastBytes = written
+            job.lastTime = now
+            UserDefaults.standard.set(job.speed, forKey: "xix.dl.speed.\(bundleID)")
+        }
+        if total > 0
+        {
+            job.progress?.completedUnitCount = Int64(Double(written) / Double(total) * 75.0)
+        }
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL)
+    {
+        guard let description = downloadTask.taskDescription,
+              let bundleID = description.split(separator: "|").first.map(String.init),
+              let index = description.split(separator: "|").last.flatMap({ Int($0) })
+        else { return }
+        lock.lock(); let job = jobs[bundleID]; lock.unlock()
+        guard let job, !job.finished else { return }
+
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode)
+        {
+            failCandidate(job, error: URLError(.badServerResponse))
+            return
+        }
+        // 分片必须拿到 206，否则镜像忽略了 Range，整片作废回退单连接。
+        if job.chunkCount > 1, let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 206
+        {
+            try? FileManager.default.removeItem(at: directory(for: job))
+            job.candidateIndex += 1
+            startCandidate(job, ranges: false)
+            return
+        }
+        let partURL = directory(for: job).appendingPathComponent("part\(index)")
+        try? FileManager.default.removeItem(at: partURL)
+        do
+        {
+            try FileManager.default.moveItem(at: location, to: partURL)
+        }
+        catch
+        {
+            failCandidate(job, error: error)
+            return
+        }
+        lock.lock()
+        job.remaining -= 1
+        let remaining = job.remaining
+        lock.unlock()
+        if remaining <= 0 { merge(job) }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession)
+    {
+        DispatchQueue.main.async { [weak self] in
+            self?.backgroundCompletionHandler?()
+            self?.backgroundCompletionHandler = nil
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?)
+    {
+        guard let error else { return }
+        let nsError = error as NSError
+        guard let description = task.taskDescription,
+              let bundleID = description.split(separator: "|").first.map(String.init)
+        else { return }
+        lock.lock(); let job = jobs[bundleID]; lock.unlock()
+        guard let job, !job.finished else { return }
+        if nsError.code == NSURLErrorCancelled
+        {
+            // 保存断点数据，下次接着下。
+            if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+            {
+                try? resumeData.write(to: directory(for: job).appendingPathComponent("resume.data"))
+            }
+            return
+        }
+        failCandidate(job, error: error)
     }
 }

@@ -185,7 +185,21 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         }
         
         // Phase 2: App installation
-        if UserDefaults.standard.preferResignedIPA {
+        if context.xixPaidTeam != nil {
+            // Xix 付费证书：系统 OTA 弹窗安装，不走配对/回环/AFC。
+            let ipaURL: URL
+            if let existing = context.ipaURL, FileManager.default.fileExists(atPath: existing.path) {
+                ipaURL = existing
+            } else {
+                ipaURL = try FileManager.default.zipAppBundle(at: resignedAppBundle.fileURL, compressionLevel: .none)
+                context.ipaURL = ipaURL
+            }
+            try await XixPaidOTAInstaller.shared.install(
+                ipaURL: ipaURL,
+                bundleIdentifier: resignedAppBundle.bundleIdentifier,
+                version: resignedAppBundle.version,
+                title: resignedAppBundle.name)
+        } else if UserDefaults.standard.preferResignedIPA {
             try await installIPA(bundleID)
         } else {
             try await installAppBundle(bundleID, appName: resignedAppBundle.fileURL.lastPathComponent)
@@ -451,4 +465,190 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
     }
     
 
+}
+
+// MARK: - Xix 付费证书 OTA 本地安装（不走配对/回环/AFC）
+//
+// 付费证书签好的 IPA 本来就能被系统直接安装：本机起一个只监听
+// 127.0.0.1 的 HTTP 服务提供 manifest.plist + IPA，再打开
+// itms-services:// 链接，系统弹「安装」弹窗。Apple ID 签名才走
+// 配对隧道（minimuxer/AFC）。
+final class XixPaidOTAInstaller: @unchecked Sendable
+{
+    static let shared = XixPaidOTAInstaller()
+
+    private let queue = DispatchQueue(label: "com.aix.xix.ota")
+    private var listener: NWListener?
+    private var ipaURL: URL?
+    private var manifestData: Data?
+    private var stopWorkItem: DispatchWorkItem?
+
+    func install(ipaURL: URL, bundleIdentifier: String, version: String, title: String) async throws
+    {
+        let port = try await startServer(ipaURL: ipaURL, bundleIdentifier: bundleIdentifier, version: version, title: title)
+        let manifestURL = "http://127.0.0.1:\(port)/manifest.plist"
+        let encoded = manifestURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? manifestURL
+        guard let url = URL(string: "itms-services://?action=download-manifest&url=\(encoded)") else
+        {
+            throw OperationError.invalidParameters("OTA 安装链接生成失败")
+        }
+        debugLog("[XixOTA] open itms-services manifest=\(manifestURL)")
+        let opened = await MainActor.run { UIApplication.shared.open(url) }
+        // 给系统留足下载时间，10 分钟后关服务。
+        scheduleStop(after: 600)
+        if !opened
+        {
+            throw OperationError.invalidParameters("系统安装弹窗没打开，请重试")
+        }
+    }
+
+    private func scheduleStop(after seconds: TimeInterval)
+    {
+        queue.async {
+            self.stopWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in self?.stopLocked() }
+            self.stopWorkItem = item
+            self.queue.asyncAfter(deadline: .now() + seconds, execute: item)
+        }
+    }
+
+    private func stopLocked()
+    {
+        listener?.cancel()
+        listener = nil
+        ipaURL = nil
+        manifestData = nil
+    }
+
+    private func startServer(ipaURL: URL, bundleIdentifier: String, version: String, title: String) async throws -> UInt16
+    {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                self.stopLocked()
+                self.ipaURL = ipaURL
+                do
+                {
+                    let parameters = NWParameters.tcp
+                    parameters.requiredInterfaceType = .loopback
+                    let listener = try NWListener(using: parameters, on: .any)
+                    self.listener = listener
+                    var resumed = false
+                    listener.stateUpdateHandler = { state in
+                        switch state
+                        {
+                        case .ready:
+                            guard !resumed, let port = listener.port?.rawValue else { return }
+                            resumed = true
+                            self.manifestData = Self.manifest(
+                                ipaURLString: "http://127.0.0.1:\(port)/app.ipa",
+                                bundleIdentifier: bundleIdentifier, version: version, title: title)
+                            continuation.resume(returning: port)
+                        case .failed(let error):
+                            guard !resumed else { return }
+                            resumed = true
+                            continuation.resume(throwing: error)
+                        default:
+                            break
+                        }
+                    }
+                    listener.newConnectionHandler = { [weak self] connection in
+                        self?.handle(connection)
+                    }
+                    listener.start(queue: self.queue)
+                }
+                catch
+                {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private static func manifest(ipaURLString: String, bundleIdentifier: String, version: String, title: String) -> Data
+    {
+        func esc(_ value: String) -> String
+        {
+            value.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+        }
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>items</key>
+          <array>
+            <dict>
+              <key>assets</key>
+              <array>
+                <dict>
+                  <key>kind</key><string>software-package</string>
+                  <key>url</key><string>\(esc(ipaURLString))</string>
+                </dict>
+              </array>
+              <key>metadata</key>
+              <dict>
+                <key>bundle-identifier</key><string>\(esc(bundleIdentifier))</string>
+                <key>bundle-version</key><string>\(esc(version))</string>
+                <key>kind</key><string>software</string>
+                <key>title</key><string>\(esc(title))</string>
+              </dict>
+            </dict>
+          </array>
+        </dict>
+        </plist>
+        """
+        return Data(xml.utf8)
+    }
+
+    private func handle(_ connection: NWConnection)
+    {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
+            guard let self else { connection.cancel(); return }
+            let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+            if path.hasPrefix("/manifest.plist"), let manifest = self.manifestData
+            {
+                self.send(connection, status: "200 OK", contentType: "text/xml", body: manifest)
+            }
+            else if path.hasPrefix("/app.ipa"), let ipaURL = self.ipaURL,
+                    let handle = try? FileHandle(forReadingFrom: ipaURL)
+            {
+                let size = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(size)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(header.utf8), completion: .contentProcessed { _ in
+                    self.stream(connection, handle: handle)
+                })
+            }
+            else
+            {
+                self.send(connection, status: "404 Not Found", contentType: "text/plain", body: Data("not found".utf8))
+            }
+        }
+    }
+
+    private func stream(_ connection: NWConnection, handle: FileHandle)
+    {
+        let chunk = handle.readData(ofLength: 262144)
+        if chunk.isEmpty
+        {
+            try? handle.close()
+            connection.cancel()
+            return
+        }
+        connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
+            guard error == nil, let self else { try? handle.close(); connection.cancel(); return }
+            self.stream(connection, handle: handle)
+        })
+    }
+
+    private func send(_ connection: NWConnection, status: String, contentType: String, body: Data)
+    {
+        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        var data = Data(header.utf8)
+        data.append(body)
+        connection.send(content: data, completion: .contentProcessed { _ in connection.cancel() })
+    }
 }

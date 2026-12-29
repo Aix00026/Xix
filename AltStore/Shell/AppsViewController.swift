@@ -635,7 +635,19 @@ final class AppsViewController: UIViewController
         detail.modalPresentationStyle = .pageSheet
         if let sheet = detail.sheetPresentationController
         {
-            sheet.detents = [.medium(), .large()]
+            // 半屏整体往上挪：默认停在 72% 高，底部按钮完整露出。
+            if #available(iOS 16.0, *)
+            {
+                let tall = UISheetPresentationController.Detent.custom(identifier: .init("xixInstalledDetail")) { context in
+                    context.maximumDetentValue * 0.72
+                }
+                sheet.detents = [tall, .large()]
+                sheet.selectedDetentIdentifier = tall.identifier
+            }
+            else
+            {
+                sheet.detents = [.large()]
+            }
             sheet.prefersGrabberVisible = true
             sheet.preferredCornerRadius = 28
         }
@@ -1567,10 +1579,10 @@ final class XixInstalledAppDetailViewController: UIViewController
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 24),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -40),
         ])
     }
 
@@ -1845,7 +1857,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: signButton.topAnchor, constant: -12),
 
-            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 24),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -20),
             stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -16),

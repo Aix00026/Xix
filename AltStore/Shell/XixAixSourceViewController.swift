@@ -273,6 +273,9 @@ enum XixDownloadRecordStore
     @discardableResult
     static func start(name: String, bundleIdentifier: String, iconURL: URL?) -> String
     {
+        var hidden = hiddenBundleIDs
+        hidden.remove(bundleIdentifier)
+        hiddenBundleIDs = hidden
         var all = records()
         if let index = all.firstIndex(where: { $0.bundleIdentifier == bundleIdentifier && $0.state == .downloading })
         {
@@ -302,10 +305,35 @@ enum XixDownloadRecordStore
         save(all)
     }
 
-    /// 清掉已完成与失败记录；进行中的保留。
+    /// 清除时刻：已完成列表还会从已安装应用反推，只删记录会立刻
+    /// 重新冒出来，所以同时记下清除时间，之前的已安装不再展示。
+    static var clearedThrough: Date
+    {
+        get { Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: "xix.downloadClearedThrough")) }
+        set { UserDefaults.standard.set(newValue.timeIntervalSince1970, forKey: "xix.downloadClearedThrough") }
+    }
+
+    static var hiddenBundleIDs: Set<String>
+    {
+        get { Set(UserDefaults.standard.stringArray(forKey: "xix.downloadHidden") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "xix.downloadHidden") }
+    }
+
+    /// 清掉已完成与失败记录；进行中的保留。真清除：反推的已安装
+    /// 记录靠 clearedThrough 一并挡住，不会再冒出来。
     static func clearFinished()
     {
+        clearedThrough = Date()
         save(records().filter { $0.state == .downloading })
+    }
+
+    /// 左滑删除单条：删记录 + 隐藏该包名的反推记录。
+    static func deleteRecord(bundleIdentifier: String)
+    {
+        var hidden = hiddenBundleIDs
+        hidden.insert(bundleIdentifier)
+        hiddenBundleIDs = hidden
+        save(records().filter { $0.bundleIdentifier != bundleIdentifier })
     }
 }
 
@@ -786,7 +814,7 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
             active.append(Item(
                 name: info.name, bundleIdentifier: bundleID, iconURL: info.iconURL,
                 localIcon: localIcons[bundleID],
-                detail: "正在下载安装…",
+                detail: "正在下载安装…" + (XixFastDownloader.speedText(bundleID: bundleID).map { " · \($0)" } ?? ""),
                 progress: progress.fractionCompleted))
         }
         // 记录里标了进行中、但进度还没注册上的（刚点获取），也先显示。
@@ -815,6 +843,8 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         let installedSorted = installed.sorted { $0.installedDate > $1.installedDate }
         for app in installedSorted.prefix(50)
         where !finishedIDs.contains(app.bundleIdentifier) && !activeIDs.contains(app.bundleIdentifier)
+            && app.installedDate > XixDownloadRecordStore.clearedThrough
+            && !XixDownloadRecordStore.hiddenBundleIDs.contains(app.bundleIdentifier)
         {
             finished.append(Item(
                 name: app.name, bundleIdentifier: app.bundleIdentifier,
@@ -824,7 +854,7 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         }
         finishedItems = finished
 
-        failedItems = records.filter { $0.state == .failed }.map { record in
+        failedItems = records.filter { $0.state == .failed && !XixDownloadRecordStore.hiddenBundleIDs.contains($0.bundleIdentifier) }.map { record in
             Item(name: record.name, bundleIdentifier: record.bundleIdentifier,
                  iconURL: record.iconURLString.flatMap { URL(string: $0) },
                  localIcon: nil,
@@ -848,7 +878,7 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
                !progress.isCancelled, progress.fractionCompleted < 1.0
             {
                 activeItems[index].progress = progress.fractionCompleted
-                activeItems[index].detail = "正在下载安装…"
+                activeItems[index].detail = "正在下载安装…" + (XixFastDownloader.speedText(bundleID: bundleID).map { " · \($0)" } ?? "")
             }
             else if activeItems[index].progress != nil
             {
@@ -909,11 +939,45 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         let item = sections[indexPath.section].items[indexPath.row]
         cell.configure(name: item.name, detail: item.detail,
                        progress: item.progress, isFailed: item.isFailed,
-                       iconURL: item.iconURL, localIcon: item.localIcon)
+                       iconURL: item.iconURL, localIcon: item.localIcon,
+                       isPaused: XixFastDownloader.isPaused(bundleID: item.bundleIdentifier))
+        cell.onTogglePause = { [weak self] in
+            XixSourceUI.haptic(.medium)
+            if XixFastDownloader.isPaused(bundleID: item.bundleIdentifier)
+            {
+                XixFastDownloader.shared.resume(bundleID: item.bundleIdentifier)
+            }
+            else
+            {
+                XixFastDownloader.shared.pause(bundleID: item.bundleIdentifier)
+            }
+            self?.reload()
+        }
         return cell
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { 76 }
+
+    /// 左滑删除（带触感反馈）。
+    func tableView(_ tableView: UITableView,
+                   trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration?
+    {
+        let item = sections[indexPath.section].items[indexPath.row]
+        let delete = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, completion in
+            XixSourceUI.haptic(.medium)
+            if item.progress != nil
+            {
+                XixFastDownloader.shared.cancel(bundleID: item.bundleIdentifier)
+            }
+            XixDownloadRecordStore.deleteRecord(bundleIdentifier: item.bundleIdentifier)
+            self?.reload()
+            completion(true)
+        }
+        delete.image = UIImage(systemName: "trash")
+        let config = UISwipeActionsConfiguration(actions: [delete])
+        config.performsFirstActionWithFullSwipe = true
+        return config
+    }
 }
 
 private final class XixDownloadCell: UITableViewCell
@@ -924,6 +988,8 @@ private final class XixDownloadCell: UITableViewCell
     private let detailLabel = UILabel()
     private let percentLabel = UILabel()
     private let progressView = UIProgressView(progressViewStyle: .default)
+    private let pauseButton = UIButton(type: .system)
+    var onTogglePause: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?)
     {
@@ -961,6 +1027,10 @@ private final class XixDownloadCell: UITableViewCell
         cardView.addSubview(textStack)
         percentLabel.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(percentLabel)
+        pauseButton.tintColor = XixSourceUI.blue
+        pauseButton.translatesAutoresizingMaskIntoConstraints = false
+        pauseButton.addAction(UIAction { [weak self] _ in self?.onTogglePause?() }, for: .touchUpInside)
+        cardView.addSubview(pauseButton)
 
         NSLayoutConstraint.activate([
             cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
@@ -974,8 +1044,12 @@ private final class XixDownloadCell: UITableViewCell
             textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
             textStack.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
             textStack.trailingAnchor.constraint(equalTo: percentLabel.leadingAnchor, constant: -10),
-            percentLabel.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            percentLabel.trailingAnchor.constraint(equalTo: pauseButton.leadingAnchor, constant: -6),
             percentLabel.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            pauseButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -10),
+            pauseButton.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            pauseButton.widthAnchor.constraint(equalToConstant: 36),
+            pauseButton.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 
@@ -983,11 +1057,14 @@ private final class XixDownloadCell: UITableViewCell
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(name: String, detail: String, progress: Double?,
-                   isFailed: Bool, iconURL: URL?, localIcon: UIImage?)
+                   isFailed: Bool, iconURL: URL?, localIcon: UIImage?, isPaused: Bool = false)
     {
         nameLabel.text = name
         detailLabel.text = detail
         detailLabel.textColor = isFailed ? .systemRed : ShellTheme.secondaryText
+        pauseButton.isHidden = progress == nil
+        pauseButton.setImage(UIImage(systemName: isPaused ? "play.circle.fill" : "pause.circle.fill",
+                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 26)), for: .normal)
         if let progress
         {
             progressView.isHidden = false
