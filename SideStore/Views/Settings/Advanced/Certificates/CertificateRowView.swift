@@ -61,7 +61,7 @@ struct CertificateRowView: View {
                 if let createdBy = viewModel.displayCreatedBy(for: cert) {
                     let isHidden = createdBy.contains("•")
                     (
-                        Text(创建者：").font(.system(size: 10))
+                        Text("创建者：").font(.system(size: 10))
                         + Text(createdBy).font(isHidden ? .system(size: 10, design: .monospaced) : .system(size: 10))
                     )
                     .foregroundColor(.secondary)
@@ -141,7 +141,7 @@ private struct CertBriefInfoView: View {
             if let typeName = viewModel.displayCertificateTypeName(for: cert) {
                 let isTypeNameHidden = typeName.contains("•")
                 (
-                    Text(类型：").font(.system(size: 10))
+                    Text("类型：").font(.system(size: 10))
                     + Text(typeName).font(isTypeNameHidden ? .system(size: 10, design: .monospaced) : .system(size: 10))
                 )
                 .foregroundColor(.secondary)
