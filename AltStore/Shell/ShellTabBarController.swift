@@ -15,13 +15,13 @@
 
 import UIKit
 
-final class ShellTabBarController: UITabBarController, UITabBarControllerDelegate
+final class ShellTabBarController: UITabBarController, UITabBarControllerDelegate, UINavigationControllerDelegate
 {
     private let appsViewController = AppsViewController()
     private let spaceViewController = SpacePlaceholderViewController()
     private let profileViewController = ProfileViewController()
 
-    /// 全页面飘雪：覆盖源/应用/我的三页，从屏幕最上飘到最下，不挡触摸
+    /// 飘雪只在源/应用/我的三个主页面显示，点进子页面就隐藏，不挡触摸
     private let snowOverlayView = XixSnowView()
 
     /// 源页：复用底座 Sources storyboard 的 sourcesViewController，
@@ -130,6 +130,7 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
         // re-appears (e.g. after a modal dismiss). Resolves the window
         // itself instead of trusting view.window.
         ShellTheme.applyAppearance()
+        updateSnowVisibility()
     }
 
     /// Light status-bar text on the dark shell, dark text when the system
@@ -154,6 +155,7 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
     private func makeNavigationController(rootViewController: UIViewController) -> UINavigationController
     {
         let navigationController = UINavigationController(rootViewController: rootViewController)
+        navigationController.delegate = self // push 进子页时隐藏雪花
         let appearance = Self.makeNavigationBarAppearance()
         navigationController.navigationBar.standardAppearance = appearance
         navigationController.navigationBar.scrollEdgeAppearance = appearance
@@ -192,6 +194,33 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
                           didSelect viewController: UIViewController)
     {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        updateSnowVisibility()
+    }
+
+    /// 雪花只挂三个主 tab 根页面：当前 tab 停在根页面才显示，
+    /// push 进任何子页面（无线配对、详情、设置等）立刻隐藏。
+    private func updateSnowVisibility()
+    {
+        let nav = selectedViewController as? UINavigationController
+        snowOverlayView.isHidden = (nav?.viewControllers.count ?? 1) > 1
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              willShow viewController: UIViewController,
+                              animated: Bool)
+    {
+        // willShow 时栈已更新：根页面显示雪花，子页面隐藏
+        if navigationController === selectedViewController
+        {
+            snowOverlayView.isHidden = navigationController.viewControllers.count > 1
+        }
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              didShow viewController: UIViewController,
+                              animated: Bool)
+    {
+        updateSnowVisibility()
     }
 
     private func selectTab(_ index: Int)
