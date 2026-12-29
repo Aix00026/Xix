@@ -401,7 +401,7 @@ public final class CertificateManager: @unchecked Sendable {
 
             // 序列号不匹配绝不返回嵌入证书，否则任意描述文件都假装有配对证书。
             if let signableCert, signableCert.serialNumber.lowercased() == serialNumber.lowercased() {
-                debugLog("[CertificateManager] getSignableCertificate: Returning certificate (serial: '\(signableCert?.serialNumber ?? "nil")', targetSerial: '\(serialNumber)').")
+                debugLog("[CertificateManager] getSignableCertificate: Returning certificate (serial: '\(signableCert.serialNumber)', targetSerial: '\(serialNumber)').")
                 return signableCert
             }
         }
