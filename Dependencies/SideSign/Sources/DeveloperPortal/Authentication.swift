@@ -27,7 +27,11 @@ public extension DeveloperPortal {
         debugLog("[SideSign] Starting authenticate...")
         verboseLog("[SideSign] Authenticating Apple ID: \(sanitizedAppleID)")
 
+        // serial 为空/0 时苹果筛掉绝大多数新身份（-29004），用上游验证过的兜底值。
+        let serialNumber = (anisetteData.serialNumber.isEmpty || anisetteData.serialNumber == "0")
+            ? Constants.GrandSlam.fallbackSerialNumber : anisetteData.serialNumber
         let clientDictionary: [String: any Sendable] = [
+            "capp": "Xcode",
             "bootstrap": true,
             "icscrec": true,
             "pbe": false,
@@ -40,7 +44,7 @@ public extension DeveloperPortal {
             "X-Mme-Device-Id": anisetteData.deviceID,
             "X-Apple-I-MD-LU": anisetteData.localUserID,
             "X-Apple-I-MD-RINFO": anisetteData.routingInfo,
-            "X-Apple-I-SRL-NO": anisetteData.serialNumber,
+            "X-Apple-I-SRL-NO": serialNumber,
             "X-Apple-I-Client-Time": anisetteData.clientTime,
             "X-Apple-I-TimeZone": anisetteData.timeZone
         ]
@@ -317,13 +321,25 @@ public extension DeveloperPortal {
         request.httpMethod = "POST"
         request.httpBody = plistData
 
-        let headers: [String: String] = [
+        let serialNumber = (anisetteData.serialNumber.isEmpty || anisetteData.serialNumber == "0")
+            ? Constants.GrandSlam.fallbackSerialNumber : anisetteData.serialNumber
+        var headers: [String: String] = [
             "Content-Type": "text/x-xml-plist",
-            "X-MMe-Client-Info": anisetteData.clientInfo,
+            "X-MMe-Client-Info": AnisetteDataManager.edgeSafeClientInfo(anisetteData.clientInfo),
             "Accept": "*/*",
             "User-Agent": h.grandSlam.userAgent,
-            "Connection": "close"
+            "Connection": "close",
+            // 2026-12-25 起缺这些身份头 GrandSlam 直接 -20970。
+            "X-Apple-App-Info": h.grandSlam.authApp,
+            "X-Xcode-Version": "26.0 (26A242)",
+            "X-Apple-I-SRL-NO": serialNumber
         ]
+        if !h.grandSlam.clientAppName.isEmpty {
+            headers["X-Apple-Client-App-Name"] = h.grandSlam.clientAppName
+        }
+        if !h.grandSlam.clientBundleID.isEmpty {
+            headers["X-Apple-I-Client-Bundle-Id"] = h.grandSlam.clientBundleID
+        }
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
 
         if let allHeaders = request.allHTTPHeaderFields {
@@ -919,7 +935,9 @@ public extension DeveloperPortal {
             "X-MMe-Client-Info": a.clientInfo,
             "X-Apple-I-MD-LU": a.localUserID,
             "X-Apple-I-MD-RINFO": a.routingInfo,
-            "X-Apple-I-SRL-NO": a.serialNumber,
+            "X-Apple-I-SRL-NO": (a.serialNumber.isEmpty || a.serialNumber == "0") ? Constants.GrandSlam.fallbackSerialNumber : a.serialNumber,
+            "X-Apple-Client-App-Name": h.grandSlam.clientAppName,
+            "X-Apple-I-Client-Bundle-Id": h.grandSlam.clientBundleID,
             "X-Apple-I-Client-Time": a.clientTime,
             "X-Apple-Locale": a.locale,
             "X-Apple-I-TimeZone": a.timeZone,

@@ -35,7 +35,7 @@ final class ShellAuthenticationViewController: UIViewController
 
     /// Xix: 登录失败自动换线路重试的轮次与 30 秒超时提示。
     private var attemptCount = 0
-    private let maxAttempts = 6
+    private let maxAttempts = 16
     private var timeoutWorkItem: DispatchWorkItem?
     private var isAuthenticating = false
 
@@ -334,8 +334,12 @@ private extension ShellAuthenticationViewController
         DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: workItem)
 
         Task { @MainActor [weak self] in
-            // 远程模式且服务器列表为空时先同步，避免一登录就失败。
-            await XixLoginRoute.preflight()
+            // 只在第一轮准备线路；后续轮次已由失败分支换好线路，
+            // 这里再 preflight 会把线路重置回第一条、永远轮换不出去。
+            if self.attemptCount == 1
+            {
+                await XixLoginRoute.preflight()
+            }
             guard let self, self.isAuthenticating else { return }
             self.callAuthenticationHandler(emailAddress: emailAddress, password: password)
         }
@@ -369,13 +373,13 @@ private extension ShellAuthenticationViewController
                     {
                         // 换线路（轮换服务器/本机验证）+ 清失效数据后
                         // 自动重试，不用用户反复点登录。
-                        let round = self.attemptCount
+                        let round = self.attemptCount + 1
                         self.setStatus("登录没通过，正在换一条线路自动重试…\n\(XixLoginRoute.diagnosticDetail(error))")
                         Task { @MainActor [weak self] in
                             guard let self else { return }
                             let routeName = await XixLoginRoute.prepareNextRoute(round: round)
                             self.setStatus("已切到\(routeName)，正在重试…")
-                            try? await Task.sleep(nanoseconds: UInt64(round) * 1_500_000_000)
+                            try? await Task.sleep(nanoseconds: UInt64(min(round, 2)) * 1_500_000_000)
                             self.beginAttempt()
                         }
                     }

@@ -209,12 +209,31 @@ enum XixLoginRoute
             servers = await AnisetteServersManager.shared.getActiveServerURLs()
         }
 
-        // 优先上游验证过的线路，其余按列表顺序补上。
-        let preferredHosts = ["new.ani.sidestore.io", "mac-ani.jkcoxson.com", "win.ani.sidestore.io", "ani.sidestore.io"]
-        let ordered = preferredHosts.compactMap { host in
-            servers.first { URL(string: $0)?.host == host }
-        } + servers.filter { server in
-            !preferredHosts.contains(URL(string: server)?.host ?? "")
+        // 官方服务器列表全部可用 HTTPS 线路都进轮换，同步列表没带上的
+        // 用内置地址补齐；优先 Windows/mac ADI 线路。
+        let builtinServers = [
+            "https://win.ani.sidestore.io",
+            "https://mac-ani.jkcoxson.com",
+            "https://ani.jkcoxson.com",
+            "https://new.ani.sidestore.io",
+            "https://ani.iloader.app",
+            "https://ani.sidestore.io",
+            "https://ani.sidestore.app",
+            "https://ani.sidestore.zip",
+            "https://ani.sidestore.xyz",
+            "https://ani2.stikstore.app",
+            "https://ani3.stikstore.app",
+            "https://ani.npeg.us",
+            "https://anisette.wedotstud.io",
+            "https://ani.xu30.top"
+        ]
+        let preferredHosts = builtinServers.compactMap { URL(string: $0)?.host }
+        var ordered = builtinServers.map { builtin in
+            servers.first { URL(string: $0)?.host == URL(string: builtin)?.host } ?? builtin
+        }
+        ordered += servers.filter { server in
+            server.hasPrefix("https://")
+                && !preferredHosts.contains(URL(string: server)?.host ?? "")
         }
 
         if ordered.isEmpty || round > ordered.count
@@ -244,6 +263,15 @@ enum XixLoginRoute
     /// 「Fetch → Save as Overrides」同一步。拉不到不阻塞登录。
     private static func fetchClientConfigOverrides(serverURLString: String) async
     {
+        // 无序列号的身份绝大多数被苹果筛掉（-29004）：先把兜底序列号
+        // 写进配置，取验证数据和登录请求用同一个值。
+        let existing = await AnisetteConfigManager.shared.loadConfig()
+        if existing.customSerialNumber?.isEmpty != false || existing.customSerialNumber == "0"
+        {
+            var fixed = existing
+            fixed.customSerialNumber = "C02000000000"
+            await AnisetteConfigManager.shared.saveConfig(fixed)
+        }
         guard let base = URL(string: serverURLString) else { return }
         let url = base.appendingPathComponent("v3").appendingPathComponent("client_info")
         var request = URLRequest(url: url)
@@ -278,14 +306,8 @@ enum XixLoginRoute
     /// 本机只在多轮远程都失败后作最后一轮。服务器列表为空先同步。
     static func preflight() async
     {
-        if UserDefaults.standard.useOnDeviceAnisette
-        {
-            UserDefaults.standard.useOnDeviceAnisette = false
-            UserDefaults.standard.disableAnisetteRotation = true
-        }
-        let servers = await AnisetteServersManager.shared.getActiveServerURLs()
-        guard servers.isEmpty else { return }
-        let source = UserDefaults.standard.menuAnisetteList
-        _ = try? await AnisetteServersManager.shared.syncWithRemote(sourceURLString: source, forceRemote: true)
+        // 第一轮就走完整的线路准备（选 Windows 线路、拉 client_info、
+        // 补序列号、清失效 adi.pb），不要用上次残留的菜单地址和旧覆盖硬登。
+        await prepareNextRoute(round: 1)
     }
 }

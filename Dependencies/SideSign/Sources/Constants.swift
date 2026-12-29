@@ -16,6 +16,11 @@ public enum Constants {
         public static let headerVersion  = "1.0.1"
         public static let authApp        = "com.apple.gs.xcode.auth"
         public static let userAgent      = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)"
+        // 2026-12-25 起 GrandSlam 要求首个认证请求声明来源 App 身份，
+        // 缺失直接回 -20970（密码校验前）。见 SideSign PR #13/#15。
+        public static let clientBundleID = "com.aix.xix"
+        public static let clientAppName  = "Xix"
+        public static let fallbackSerialNumber = "C02000000000"
     }
 
     // https://idmsa.apple.com/appleauth/auth/devices
