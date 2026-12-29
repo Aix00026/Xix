@@ -36,9 +36,9 @@ struct ProfileManagementView: View {
 
     /// 明确声明类型，只写 [.data] 时描述文件/zip 在选择器里会置灰。
     private var allowedImportTypes: [UTType] {
-        var types: [UTType] = [.zip, .data, .item]
-        types += ["mobileprovision", "p12", "pfx", "txt"]
-            .compactMap { UTType(filenameExtension: $0) }
+        var types: [UTType] = [.zip, .data, .item, .plainText]
+        types += ["org.openssai.mobileprovision", "org.openssai.p12"]
+            .compactMap { UTType($0) }
         return types
     }
 
@@ -224,9 +224,11 @@ struct ProfileManagementView: View {
         ) { result in
             switch result {
             case .success(let urls):
-                // 延迟一下等选择器完全消失，导入结果提示才不会被吞。
+                // 立刻同步复制：security-scoped 地址延迟后失效，
+                // 正是 #115 描述文件/zip 选了没反应的根因之一。
+                let copied = urls.map { CertificatesViewModel.copyToTemporary($0) ?? $0 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    for url in urls { handleFileSelected(at: url) }
+                    for url in copied { handleFileSelected(at: url) }
                 }
             case .failure:
                 viewModel.showToast("没选上文件，请重新选择")
@@ -354,7 +356,12 @@ struct ProfileManagementView: View {
     private func handleFileSelected(at url: URL) {
         let ext = url.pathExtension.lowercased()
         if ext == "zip" {
-            let files = CertificatesViewModel.expandCertificateZip(url)
+            let expanded = CertificatesViewModel.expandCertificateZipDetailed(url)
+            if let error = expanded.error {
+                viewModel.showToast("zip \(error)")
+                return
+            }
+            let files = expanded.files
             let profileFiles = files.filter { $0.pathExtension.lowercased() == "mobileprovision" }
             let certFiles = files.filter {
                 ["p12", "pfx", "pkcs12", "txt"].contains($0.pathExtension.lowercased())
@@ -402,7 +409,7 @@ struct ProfileManagementView: View {
                 : "描述文件已导入：\(profile.name)，还差配对的 p12 证书")
             return true
         } catch {
-            viewModel.showToast("描述文件导入失败，请确认文件没损坏")
+            viewModel.showToast("描述文件导入失败：\(error.localizedDescription)")
             return false
         }
     }

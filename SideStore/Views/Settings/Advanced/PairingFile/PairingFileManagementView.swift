@@ -23,6 +23,8 @@ struct PairingFileManagementView: View {
     /// Bumped on appear so the rows below re-read the real pairing files
     /// on disk instead of showing whatever was true when first built.
     @State private var refreshTick = 0
+    @State private var deviceUDID: String? = Keychain.shared.deviceUDID
+    @State private var udidFetchFailed = false
 
     /// 无线配对 = Remote Pairing 配对文件真实存在；电脑配对 = Lockdown
     /// 配对文件真实存在。没配过就是未配对，不写死。
@@ -72,6 +74,7 @@ struct PairingFileManagementView: View {
         .onAppear {
             viewModel.refresh()
             refreshTick += 1
+            loadDeviceUDID()
         }
         #if !os(tvOS)
         .fileImporter(
@@ -162,11 +165,11 @@ struct PairingFileManagementView: View {
 
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(viewModel.preferredProtocol != nil ? ledColor(for: viewModel.preferredProtocol!) : Color.gray)
+                            .fill(effectivePreferred != nil ? ledColor(for: effectivePreferred!) : Color.gray)
                             .frame(width: 7, height: 7)
-                            .shadow(color: (viewModel.preferredProtocol != nil ? ledColor(for: viewModel.preferredProtocol!) : Color.gray).opacity(0.8), radius: 3)
+                            .shadow(color: (effectivePreferred != nil ? ledColor(for: effectivePreferred!) : Color.gray).opacity(0.8), radius: 3)
 
-                        Text(viewModel.preferredProtocol != nil ? activeProtocolTagText(for: viewModel.preferredProtocol!) : NSLocalizedString("None", comment: ""))
+                        Text(effectivePreferred != nil ? activeProtocolTagText(for: effectivePreferred!) : "无")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color.shellPrimaryText)
                     }
@@ -177,7 +180,7 @@ struct PairingFileManagementView: View {
                 .padding(.horizontal, 16)
                 .frame(height: 50)
                 .contextMenu {
-                    if viewModel.preferredProtocol != nil {
+                    if effectivePreferred != nil {
                         SwiftUI.Button(role: .destructive) {
                             viewModel.clearPreferred()
                         } label: {
@@ -188,6 +191,36 @@ struct PairingFileManagementView: View {
             }
             .background(Color.settingsRowBackground)
             .cornerRadius(ShellSwiftUI.cardCornerRadius)
+        }
+    }
+
+    private var effectivePreferred: PairingProtocol? {
+        _ = refreshTick
+        return PairingFileManager.shared.effectivePreferredProtocol
+    }
+
+    /// 已配对就把设备号取出来显示：先钥匙串缓存，再电脑配对文件，
+    /// 最后运行时向设备取（无线配对文件本身不带 UDID，#115 只读
+    /// 钥匙串缓存所以一直写「配对后显示」）。
+    private func loadDeviceUDID() {
+        if let cached = Keychain.shared.deviceUDID, !cached.isEmpty {
+            deviceUDID = cached
+            return
+        }
+        if let lockdown = PairingFileManager.shared.lockdownUDID() {
+            deviceUDID = lockdown
+            Keychain.shared.deviceUDID = lockdown
+            return
+        }
+        guard wirelessPaired || computerPaired else { return }
+        Task { @MainActor in
+            do {
+                deviceUDID = try await PairingFileManager.shared.resolveUDID()
+                udidFetchFailed = false
+            } catch {
+                udidFetchFailed = true
+                debugLog("[Pairing] fetch UDID for display failed: \(error)")
+            }
         }
     }
 
@@ -238,7 +271,7 @@ struct PairingFileManagementView: View {
                             }
                         }
 
-                        if proto != viewModel.preferredProtocol {
+                        if proto != effectivePreferred {
                             SwiftUI.Button {
                                 viewModel.setPreferred(proto: proto)
                             } label: {
@@ -278,7 +311,7 @@ struct PairingFileManagementView: View {
                 VStack(spacing: 0) {
                     infoRow(label: NSLocalizedString("File Name", comment: ""), value: fileURL.lastPathComponent, isMonospaced: true)
                     divider
-                    if proto == viewModel.activeProtocol || proto == viewModel.preferredProtocol {
+                    if proto == viewModel.activeProtocol || proto == effectivePreferred {
                         protocolStatusRow(for: proto)
                         divider
                     }
@@ -472,7 +505,7 @@ struct PairingFileManagementView: View {
                     .background(Capsule().fill(Color.shellCardHighlighted))
                 }
 
-                if proto == viewModel.preferredProtocol {
+                if proto == effectivePreferred {
                     HStack(spacing: 6) {
                         Circle()
                             .fill(Color.yellow)
@@ -584,7 +617,7 @@ struct PairingFileManagementView: View {
                 Label(ConnectionConfig.shared.useLocalVPN ? "回环隧道已开启" : "回环隧道未开启",
                       systemImage: ConnectionConfig.shared.useLocalVPN ? "checkmark.circle.fill" : "xmark.circle")
                     .foregroundColor(ConnectionConfig.shared.useLocalVPN ? .green : Color.shellSecondaryText)
-                Text("UDID：\(Keychain.shared.deviceUDID ?? "配对后显示")")
+                Text("UDID：\(deviceUDID ?? (udidFetchFailed ? "读取失败，点无线配对重新连接后再看" : (wirelessPaired || computerPaired ? "正在读取…" : "配对后显示")))")
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundColor(Color.shellSecondaryText)
             }
@@ -653,9 +686,9 @@ struct PairingFileManagementView: View {
         case .lockdown:
             return "电脑配对"
         case .rppairing:
-            return NSLocalizedString("Remote Pairing", comment: "")
+            return "无线配对"
         case .unknown:
-            return NSLocalizedString("Unknown", comment: "")
+            return "未配对"
         }
     }
 

@@ -196,12 +196,13 @@ final class XixRemoteImageLoader
 
 /// 给图标视图挂远程图：先占位，回来后核对 URL 还对得上才换图，
 /// 避免列表复用时串图。`token` 由调用方存当前 URL。
-func xixSetRemoteIcon(_ imageView: UIImageView, url: URL?, placeholderSymbol: String)
+func xixSetRemoteIcon(_ imageView: UIImageView, url: URL?, placeholderSymbol: String,
+                      placeholderImage: UIImage? = nil)
 {
     imageView.layer.setValue(url, forKey: "xixIconURL")
-    imageView.image = UIImage(systemName: placeholderSymbol)
+    imageView.image = placeholderImage ?? UIImage(systemName: placeholderSymbol)
     imageView.tintColor = XixSourceUI.blue
-    imageView.contentMode = .scaleAspectFit
+    imageView.contentMode = placeholderImage == nil ? .scaleAspectFit : .scaleAspectFill
     guard let url else { return }
     if let cached = XixRemoteImageLoader.shared.cachedImage(for: url)
     {
@@ -484,14 +485,15 @@ final class XixAixActivationSheetViewController: UIViewController
             defer { self.deviceSpinner.stopAnimating() }
             do
             {
-                let udid = try await safeFetchUDID()
+                let udid = try await PairingFileManager.shared.resolveUDID()
                 self.pairedUDID = udid
                 self.deviceLabel.text = "本机已配对 · 设备 ID 尾号 \(udid.suffix(4))"
             }
             catch
             {
                 self.pairedUDID = nil
-                self.deviceLabel.text = "还没配对：请先到「我的 → 设备」完成配对，再回来激活。"
+                self.deviceLabel.text = (error as? LocalizedError)?.errorDescription
+                    ?? "设备号没读出来，请重试。"
             }
             self.updateActivateButton()
         }

@@ -33,8 +33,9 @@ struct SplashView: View {
             VStack(spacing: 18) {
                 Spacer()
 
-                // AppLogo.imageset 已换成 Xix 定版图标（与 AppIcon 同图）。
-                Image(uiImage: UIImage(named: "AppLogo") ?? UIImage(systemName: "app.fill")!)
+                // 定版图标内嵌在代码里，不依赖 AppLogo 二进制资源是否
+                // 推上仓库（#115 开屏还是紫色 oS 旧图就是这个原因）。
+                Image(uiImage: XixEmbeddedIcons.xix ?? UIImage(named: "AppLogo") ?? UIImage(systemName: "app.fill")!)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 116, height: 116)

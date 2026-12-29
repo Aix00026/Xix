@@ -461,8 +461,11 @@ enum XixDrawClient
             throw XixAixSourceError.endpointNotConfigured
         }
         let udid: String
-        do { udid = try await safeFetchUDID() }
-        catch { throw XixAixSourceError.serverRejected(message: "先配对设备，再来抽奖。配对在「我的 → 设备」里。") }
+        do { udid = try await PairingFileManager.shared.resolveUDID() }
+        catch {
+            throw XixAixSourceError.serverRejected(
+                message: (error as? LocalizedError)?.errorDescription ?? "设备号没读出来，请重试。")
+        }
         XixDeviceIDStore.deviceID = udid
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"

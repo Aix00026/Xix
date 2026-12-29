@@ -27,7 +27,37 @@ final class PairingFileManager: NSObject {
     }
 
     var activeProtocol: PairingProtocol {
-        minimuxerPairingProtocol()
+        let runtime = minimuxerPairingProtocol()
+        if runtime != .unknown { return runtime }
+        // minimuxer 还没启动时运行时协议是 unknown，但配对文件已经
+        // 在磁盘上：按真实文件推导，不能显示「未知」。
+        if let preferred = preferredProtocol, hasPairingFile(for: preferred) {
+            return preferred
+        }
+        if let persisted = persistedActiveProtocol, hasPairingFile(for: persisted) {
+            return persisted
+        }
+        if hasPairingFile(for: .rppairing) { return .rppairing }
+        if hasPairingFile(for: .lockdown) { return .lockdown }
+        return .unknown
+    }
+
+    /// 优先方式没单独设置时，默认就是当前正在用的方式。
+    var effectivePreferredProtocol: PairingProtocol? {
+        if let preferred = preferredProtocol, hasPairingFile(for: preferred) {
+            return preferred
+        }
+        let active = activeProtocol
+        return active == .unknown ? nil : active
+    }
+
+    /// 电脑配对文件里直接带 UDID；无线配对文件不带，要运行时取。
+    func lockdownUDID() -> String? {
+        guard let content = fetchPairingFile(for: .lockdown),
+              let parsed = try? parse(content: content, preferred: .lockdown),
+              let lockdown = parsed as? LockdownPairingFile,
+              !lockdown.udid.isEmpty else { return nil }
+        return lockdown.udid
     }
 
     var persistedActiveProtocol: PairingProtocol? {
@@ -195,6 +225,47 @@ final class PairingFileManager: NSObject {
         let (content, _) = try inspectPairingFile(from: url)
         let parsed = try savePairingFile(contents: content, preferred: preferred)
         persistedActiveProtocol = parsed.mode
+    }
+
+    /// 统一取设备号：钥匙串缓存 → 电脑配对文件 → 已保存设备 ID →
+    /// 运行时向设备取（15 秒超时）。已配对但运行时取不到时报真实
+    /// 原因，不再误报「先配对」（#115 设备页/水晶球/激活同源问题）。
+    func resolveUDID() async throws -> String {
+        if let cached = Keychain.shared.deviceUDID, !cached.isEmpty {
+            return cached
+        }
+        if let lockdown = lockdownUDID() {
+            Keychain.shared.deviceUDID = lockdown
+            return lockdown
+        }
+        if let saved = XixDeviceIDStore.deviceID, !saved.isEmpty {
+            return saved
+        }
+        let paired = hasPairingFile(for: .rppairing) || hasPairingFile(for: .lockdown)
+        do {
+            let udid = try await withThrowingTaskGroup(of: String.self) { group in
+                group.addTask { try await safeFetchUDID() }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: 15_000_000_000)
+                    throw OperationError.unknownUDID(reason: "读取设备号超时")
+                }
+                guard let first = try await group.next() else {
+                    throw OperationError.unknownUDID(reason: "读取设备号失败")
+                }
+                group.cancelAll()
+                return first
+            }
+            Keychain.shared.deviceUDID = udid
+            XixDeviceIDStore.deviceID = udid
+            return udid
+        } catch {
+            if paired {
+                throw OperationError.unknownUDID(
+                    reason: "已配对，但设备号没读出来：\(error.localizedDescription)。去「我的 → 设备」点无线配对重新连接后再试。")
+            }
+            throw OperationError.unknownUDID(
+                reason: "先配对设备。配对在「我的 → 设备」里。")
+        }
     }
 
     func deletePairingFile(for mode: PairingProtocol) {

@@ -18,9 +18,13 @@ struct CertificatesView: View {
     /// 明确声明可导入类型。只写 [.data] 时，p12 / 描述文件这类系统
     /// 没注册扩展名的文件在文件选择器里会被置灰点不了。
     private var allowedImportTypes: [UTType] {
-        var types: [UTType] = [.zip, .data, .item]
-        types += ["p12", "pfx", "pkcs12", "mobileprovision", "cer", "crt", "der", "pem", "txt"]
-            .compactMap { UTType(filenameExtension: $0) }
+        // 必须用 Info.plist 里声明的正式标识符；只按扩展名动态生成
+        // 的类型与系统登记的类型对不上，文件在选择器里会置灰。
+        var types: [UTType] = [.zip, .data, .item, .plainText]
+        types += ["org.openssai.p12", "org.openssai.mobileprovision"]
+            .compactMap { UTType($0) }
+        types += ["cer", "crt", "der", "pem"]
+            .compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
         return types
     }
     private var allowedKeyImportTypes: [UTType] {
@@ -53,6 +57,14 @@ struct CertificatesView: View {
     var body: some View {
         ZStack {
             List {
+                Section {
+                    SwiftUI.Button {
+                        importCertificatesAction()
+                    } label: {
+                        Label("导入证书（zip / p12 / 描述文件）", systemImage: "square.and.arrow.down.fill")
+                            .font(.headline)
+                    }
+                }
                 ActiveCertSectionView(
                     viewModel: viewModel,
                     hasCopiedActiveSerial: $hasCopiedActiveSerial,
@@ -155,7 +167,7 @@ struct CertificatesView: View {
             SwiftUI.Button("导入") { viewModel.submitImportPassword() }
             SwiftUI.Button("取消", role: .cancel) { viewModel.cancelImport() }
         } message: {
-            Text("输入密码解密证书文件。\n\n文件：\(viewModel.currentImportFilename)")
+            Text(viewModel.importPasswordError ?? "输入密码解密证书文件。\n\n文件：\(viewModel.currentImportFilename)")
         }
         .alert("完成", isPresented: $viewModel.showAlert) {
             SwiftUI.Button("知道了", role: .cancel) { viewModel.alertMessage = nil }
@@ -234,7 +246,13 @@ struct CertificatesView: View {
             case .success(let urls):
                 switch fileImportMode {
                 case .certificate:
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { viewModel.startBulkImport(urls: urls) }
+                    // 立刻同步复制到临时目录：security-scoped 地址在
+                    // 选择器消失后很快失效，延迟 0.6 秒再复制正是
+                    // #115「选了文件没反应」的根因之一。
+                    let copied = urls.map { CertificatesViewModel.copyToTemporary($0) ?? $0 }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        viewModel.startBulkImport(urls: copied, alreadyCopied: true)
+                    }
                 case .privateKey:
                     if let url = urls.first, let cert = certificateToAddKeyFor {
                         _ = url.startAccessingSecurityScopedResource()

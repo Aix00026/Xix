@@ -126,7 +126,8 @@ public final class CertificateManager: @unchecked Sendable {
         return base64.addingPercentEncoding(withAllowedCharacters: allowed)
     }
 
-    public func saveCertificate(_ cert: ALTCertificate) {
+    @discardableResult
+    public func saveCertificate(_ cert: ALTCertificate) -> Bool {
         debugLog("[CertificateManager] saveCertificate started for serial: \(cert.serialNumber)")
         defer { debugLog("[CertificateManager] saveCertificate completed for serial: \(cert.serialNumber)") }
         
@@ -135,9 +136,16 @@ public final class CertificateManager: @unchecked Sendable {
             let p12Data = try Self.convert(cert, password: password)
             debugLog("[CertificateManager] p12Data generated, size: \(p12Data.count)")
             Keychain.shared[certificateSerial: cert.serialNumber] = p12Data
+            // 回读验证：以前导出失败只打日志、照样登记序列号，
+            // 列表里却没有这张证书，用户看到就是「添加不了」。
+            guard Keychain.shared[certificateSerial: cert.serialNumber] != nil else {
+                debugLog("[CertificateManager] Keychain readback failed for \(cert.serialNumber)")
+                return false
+            }
             debugLog("[CertificateManager] Successfully saved p12 to keychain")
         } catch {
             debugLog("[CertificateManager] Failed to export/save p12 to keychain: \(error)")
+            return false
         }
         
         let serials = getImportedCertificateSerials()
@@ -154,6 +162,7 @@ public final class CertificateManager: @unchecked Sendable {
         if let v = cert.machineName { metadataDict["machineName"] = v }
         if let v = cert.requesterEmail { metadataDict["requesterEmail"] = v }
         setCertificateMetadata(metadataDict, for: cert.serialNumber)
+        return true
     }
 
     public func saveX509Certificate(_ x509: ALTX509Certificate) {

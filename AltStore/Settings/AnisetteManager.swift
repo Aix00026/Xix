@@ -70,79 +70,208 @@ public struct AnisetteManager {
 
 enum XixLoginRoute
 {
-    /// 值得自动换线路重试的失败：苹果拒绝验证（-45063）、取验证数据
-    /// 失败、服务器列表为空、网络超时/不可达。密码错误、双重验证
-    /// 取消、账号需要修复不在此列，重试只会雪上加霜。
+    /// 失败发生在哪一步，报错时说清，不让用户猜。
+    enum Stage: String
+    {
+        case anisette = "取登录验证数据"
+        case authenticate = "向苹果验证账号"
+    }
+
+    struct DiagnosticError: LocalizedError
+    {
+        let stage: Stage
+        let routeName: String
+        let underlying: Error
+
+        var errorDescription: String?
+        {
+            "\(stage.rawValue)失败（\(routeName)）：\(underlying.localizedDescription)"
+        }
+    }
+
+    static var currentRouteName: String
+    {
+        if UserDefaults.standard.useOnDeviceAnisette { return "本机验证" }
+        let host = URL(string: UserDefaults.standard.menuAnisetteURL)?.host ?? "备用线路"
+        return "备用线路（\(host)）"
+    }
+
+    /// 用户取消 / 账号需要修复：静默结束，不弹失败、不重试。
+    static func isSilent(_ error: Error) -> Bool
+    {
+        let underlying = (error as? DiagnosticError)?.underlying ?? error
+        guard let portalError = underlying as? DeveloperPortalError else { return false }
+        switch portalError
+        {
+        case .userCancelled, .accountRepairRequired:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func diagnosticText(_ error: Error) -> String
+    {
+        if let diagnostic = error as? DiagnosticError
+        {
+            return "\(diagnostic.stage.rawValue) \(diagnostic.routeName) \(diagnostic.underlying) \(diagnostic.underlying.localizedDescription)".lowercased()
+        }
+        let nsError = error as NSError
+        return "\(error) \(nsError.domain) \(nsError.code) \(nsError.localizedDescription)".lowercased()
+    }
+
+    /// 值得自动换线路重试的失败。#115 的 bug：这里原来对
+    /// DeveloperPortalError 一律返回 false，而 -45063 / 503 正是被
+    /// 包成这种错误（或被 SignInOperation 包成 OperationError），
+    /// 所以换线路重试从来没执行过。密码错误、双重验证取消、
+    /// 账号修复不重试，避免锁号。
     static func isRetryable(_ error: Error) -> Bool
     {
-        if error is DeveloperPortalError { return false }
-        let nsError = error as NSError
-        let text = "\(error) \(nsError.localizedDescription)".lowercased()
-        if nsError.code == -45063 || text.contains("45063") { return true }
-        if text.contains("anisette") || text.contains("no servers") || text.contains("allservers") { return true }
+        if let portalError = (error as? DiagnosticError)?.underlying as? DeveloperPortalError
+            ?? error as? DeveloperPortalError
+        {
+            switch portalError
+            {
+            case .incorrectCredentials, .userCancelled, .accountRepairRequired,
+                 .appSpecificPasswordRequired, .incorrectVerificationCode,
+                 .requiresTwoFactorAuthentication, .tooManyAttempts:
+                return false
+            case .invalidAnisetteData, .authenticationHandshakeFailed:
+                return true
+            default:
+                break
+            }
+        }
+        let text = diagnosticText(error)
+        let codes = ["45063", "45061", "22410", "22441", "80045", "80046", "29004"]
+        if codes.contains(where: { text.contains($0) }) { return true }
+        if text.contains("anisette") || text.contains("no servers")
+            || text.contains("allservers") || text.contains("not provisioned")
+            || text.contains("pending adi") || text.contains("adi.pb")
+        {
+            return true
+        }
+        if text.contains("503") || text.contains("401") { return true }
+        let nsError = ((error as? DiagnosticError)?.underlying ?? error) as NSError
         if nsError.domain == NSURLErrorDomain { return true }
-        if text.contains("timed out") || text.contains("timeout") || text.contains("503") { return true }
+        if text.contains("timed out") || text.contains("timeout") { return true }
         return false
     }
 
-    /// 说人话的失败提示，不出现 Anisette / adi.pb 等术语。
+    /// 说人话 + 诊断：哪一步、哪条线路、错误码原文都给出来，
+    /// 用户截图就能定位，不再只有一句「请稍后再试」。
     static func humanMessage(_ error: Error, attempts: Int) -> String
     {
-        let nsError = error as NSError
-        let text = "\(error) \(nsError.localizedDescription)".lowercased()
-        if nsError.code == -45063 || text.contains("45063") || text.contains("anisette")
+        let text = diagnosticText(error)
+        let detail = diagnosticDetail(error)
+        if text.contains("-20101") || text.contains("incorrectcredentials")
+            || text.contains("incorrect apple id") || text.contains("密码不正确")
         {
-            return "苹果那边没通过这次登录验证，已自动换了 \(max(attempts - 1, 0)) 条线路重试还是不行。先等几分钟，换个网络（比如开关一下代理或换 Wi-Fi）再试；账号密码一般没问题，别反复输错。"
+            return "账号或密码不对，请核对后重试。输错多次账号会被锁，别连着试。\n\(detail)"
         }
+        if text.contains("toomanyattempts") || text.contains("too many")
+        {
+            return "苹果限制了登录次数，先等一段时间再试，别连着点。\n\(detail)"
+        }
+        let nsError = ((error as? DiagnosticError)?.underlying ?? error) as NSError
         if nsError.domain == NSURLErrorDomain || text.contains("timed out")
         {
-            return "网络连不上或太慢，登录没完成。检查网络和代理后重试。"
+            return "网络连不上或太慢，登录没完成。检查网络和代理后重试。\n\(detail)"
         }
-        if text.contains("-20101") || text.contains("incorrect") || text.contains("password")
-        {
-            return "账号或密码不对，请核对后重试。输错多次账号会被锁，别连着试。"
-        }
-        return "登录失败，请稍后再试。还不行就换个网络再试。"
+        return "苹果那边没通过这次登录验证，已自动换了 \(max(attempts - 1, 0)) 条线路重试还是不行。先等几分钟，换个网络（开关代理或换 Wi-Fi）再试；账号密码一般没问题，别反复输错。\n\(detail)"
     }
 
-    /// 为下一轮重试准备一条新线路，返回给用户看的线路名。
-    /// round 从 1 开始：远程服务器轮换为主，每 3 轮试一次本机验证；
-    /// 服务器列表为空时先同步，同步不到就退回本机验证。
+    static func diagnosticDetail(_ error: Error) -> String
+    {
+        if let diagnostic = error as? DiagnosticError
+        {
+            let nsError = diagnostic.underlying as NSError
+            return "诊断：第\(diagnostic.stage.rawValue)步，\(diagnostic.routeName)，错误 \(nsError.domain) \(nsError.code)：\(diagnostic.underlying.localizedDescription)"
+        }
+        let nsError = error as NSError
+        return "诊断：\(currentRouteName)，错误 \(nsError.domain) \(nsError.code)：\(error.localizedDescription)"
+    }
+
+    /// 上游 SideStore 官方修复顺序（#1745/#1838）：关本机验证 →
+    /// 选一条远程线路并关自动轮换 → 拉该线路客户端配置存覆盖 →
+    /// 重置 adi.pb（保留配置）→ 重新登录。每轮换一条远程线路，
+    /// 最后一轮才试本机验证。
     @discardableResult
     static func prepareNextRoute(round: Int) async -> String
     {
-        // 失效的验证数据不清，换哪条线路都会被苹果拒。
-        AnisetteConfigManager.shared.anisetteAdiBlob = nil
-        AnisetteDataManager.shared.clearCache()
-
         var servers = await AnisetteServersManager.shared.getActiveServerURLs()
         if servers.isEmpty
         {
-            // 新装/清数据后列表为空：先同步一次再谈换服务器。
             let source = UserDefaults.standard.menuAnisetteList
             _ = try? await AnisetteServersManager.shared.syncWithRemote(sourceURLString: source, forceRemote: true)
             servers = await AnisetteServersManager.shared.getActiveServerURLs()
         }
 
-        if servers.isEmpty || round % 3 == 0
+        // 优先上游验证过的线路，其余按列表顺序补上。
+        let preferredHosts = ["new.ani.sidestore.io", "mac-ani.jkcoxson.com", "win.ani.sidestore.io", "ani.sidestore.io"]
+        let ordered = preferredHosts.compactMap { host in
+            servers.first { URL(string: $0)?.host == host }
+        } + servers.filter { server in
+            !preferredHosts.contains(URL(string: server)?.host ?? "")
+        }
+
+        if ordered.isEmpty || round > ordered.count
         {
+            AnisetteConfigManager.shared.anisetteAdiBlob = nil
+            AnisetteDataManager.shared.clearCache()
             UserDefaults.standard.useOnDeviceAnisette = true
-            debugLog("[XixLoginRoute] round \(round): on-device route (servers: \(servers.count))")
+            debugLog("[XixLoginRoute] round \(round): on-device route (servers: \(ordered.count))")
             return "本机验证"
         }
 
+        let next = ordered[min(round - 1, ordered.count - 1)]
         UserDefaults.standard.useOnDeviceAnisette = false
-        UserDefaults.standard.disableAnisetteRotation = false
-        let current = UserDefaults.standard.menuAnisetteURL
-        let currentIndex = servers.firstIndex(of: current) ?? 0
-        let next = servers[(currentIndex + round) % servers.count]
+        // 关自动轮换：登录全程固定这一条，失败才换下一条，
+        // 避免取数据和验证用了不同线路的身份。
+        UserDefaults.standard.disableAnisetteRotation = true
         UserDefaults.standard.menuAnisetteURL = next
+        await fetchClientConfigOverrides(serverURLString: next)
+        // 重置 adi.pb 必须在存覆盖之后，否则把刚拉的配置也清掉。
+        AnisetteConfigManager.shared.anisetteAdiBlob = nil
+        AnisetteDataManager.shared.clearCache()
         debugLog("[XixLoginRoute] round \(round): remote route \(next)")
-        return "备用线路 \(round)"
+        return "备用线路（\(URL(string: next)?.host ?? next)）"
     }
 
-    /// 登录前预检：远程模式但服务器列表为空时先同步，避免一登录就
-    /// 报无服务器。同步失败不阻塞，交给失败重试切本机验证。
+    /// 拉线路的客户端配置（client_info 等）存为覆盖值，与上游
+    /// 「Fetch → Save as Overrides」同一步。拉不到不阻塞登录。
+    private static func fetchClientConfigOverrides(serverURLString: String) async
+    {
+        guard let base = URL(string: serverURLString) else { return }
+        let url = base.appendingPathComponent("v3").appendingPathComponent("client_info")
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+        func value(_ keys: [String]) -> String?
+        {
+            for key in keys
+            {
+                if let text = json[key] as? String, !text.isEmpty { return text }
+            }
+            return nil
+        }
+        guard let clientInfo = value(["client_info", "clientInfo", "X-Mme-Client-Info", "X-MMe-Client-Info"])
+        else { return }
+        let current = await AnisetteConfigManager.shared.loadConfig()
+        var config = current
+        config.clientInfo = AnisetteDataManager.edgeSafeClientInfo(clientInfo)
+        if let userAgent = value(["user_agent", "userAgent", "User-Agent"])
+        {
+            config.userAgent = userAgent
+        }
+        await AnisetteConfigManager.shared.saveConfig(config)
+        debugLog("[XixLoginRoute] saved client config overrides from \(base.host ?? serverURLString)")
+    }
+
+    /// 登录前预检：远程模式但服务器列表为空时先同步。
     static func preflight() async
     {
         guard !UserDefaults.standard.useOnDeviceAnisette else { return }

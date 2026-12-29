@@ -131,6 +131,27 @@ struct XixSourceAdder: XixSourceAdding
             name: AppManager.didAddSourceNotification, object: source)
     }
 
+    /// 直接同步专属源到本地数据库，返回同步到的应用数。
+    /// #115 下载失败根因：刷新只拉了公开 preview，专属源从没
+    /// 真正同步进本地，点获取在本地库里找不到应用。
+    func syncExclusiveSource() async throws -> Int
+    {
+        guard let stored = XixAixSourceStore.load() else
+        {
+            throw XixAixSourceError.serverRejected(message: "还没激活，先输入源卡卡密激活。")
+        }
+        let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        let source = try await AppManager.shared.fetchSource(
+            sourceURL: stored.sourceURL, managedObjectContext: context)
+        let count = try await context.performAsync { () -> Int in
+            try context.save()
+            return source.apps.count
+        }
+        NotificationCenter.default.post(
+            name: AppManager.didFetchSourceNotification, object: nil)
+        return count
+    }
+
     func removeSource(url: URL) async throws
     {
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
@@ -243,8 +264,11 @@ enum XixAixSourceActivator
             throw XixAixSourceError.endpointNotConfigured
         }
         let udid: String
-        do { udid = try await safeFetchUDID() }
-        catch { throw XixAixSourceError.serverRejected(message: "先配对设备，再激活。配对在「我的 → 设备」里。") }
+        do { udid = try await PairingFileManager.shared.resolveUDID() }
+        catch {
+            throw XixAixSourceError.serverRejected(
+                message: (error as? LocalizedError)?.errorDescription ?? "设备号没读出来，请重试。")
+        }
         XixDeviceIDStore.deviceID = udid
         let cardCode = try normalizedCardCode(rawCode)
         var request = URLRequest(url: endpoint)

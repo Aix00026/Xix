@@ -337,7 +337,8 @@ extension SourcesViewController: UITableViewDataSource, UITableViewDelegate
                 subtitle: "\(countText) · 内置源",
                 iconURL: aixIconURL,
                 pillText: activated ? "已激活" : "未激活",
-                pillHighlighted: activated)
+                pillHighlighted: activated,
+                placeholderImage: XixEmbeddedIcons.aix)
         case .source(let source):
             let numberOfApps = source.apps.filter { StoreApp.visibleAppsPredicate.evaluate(with: $0) }.count
             var subtitle = "\(numberOfApps) 个应用"
@@ -502,7 +503,8 @@ private final class XixSourceCardCell: UITableViewCell
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(name: String, subtitle: String, iconURL: URL?,
-                   pillText: String?, pillHighlighted: Bool)
+                   pillText: String?, pillHighlighted: Bool,
+                   placeholderImage: UIImage? = nil)
     {
         nameLabel.text = name
         subtitleLabel.text = subtitle
@@ -522,7 +524,8 @@ private final class XixSourceCardCell: UITableViewCell
             pillLabel.text = nil
             pillWidthConstraint.isActive = false
         }
-        xixSetRemoteIcon(iconView, url: iconURL, placeholderSymbol: "tray.full.fill")
+        xixSetRemoteIcon(iconView, url: iconURL, placeholderSymbol: "tray.full.fill",
+                         placeholderImage: placeholderImage)
     }
 }
 
@@ -1265,7 +1268,7 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
         infoTextStack.spacing = 3
         infoTextStack.translatesAutoresizingMaskIntoConstraints = false
 
-        infoCountLabel.font = .systemFont(ofSize: 30, weight: .bold)
+        infoCountLabel.font = .systemFont(ofSize: 24, weight: .bold)
         infoCountLabel.textColor = XixSourceUI.blue
         infoCountLabel.textAlignment = .right
         let infoCountUnitLabel = UILabel()
@@ -1278,6 +1281,12 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
         infoCountStack.spacing = 0
         infoCountStack.alignment = .trailing
         infoCountStack.translatesAutoresizingMaskIntoConstraints = false
+        // 数字不许被左边长文案挤成「10...」：数字抗压缩、文案可截断。
+        infoCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        infoCountUnitLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        infoSubtitleLabel.lineBreakMode = .byTruncatingTail
+        infoSyncLabel.lineBreakMode = .byTruncatingTail
+        infoStatusLabel.lineBreakMode = .byTruncatingTail
 
         infoCard.addSubview(infoIconView)
         infoCard.addSubview(infoTextStack)
@@ -1291,7 +1300,7 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
             infoTextStack.topAnchor.constraint(equalTo: infoCard.topAnchor, constant: 14),
             infoTextStack.bottomAnchor.constraint(equalTo: infoCard.bottomAnchor, constant: -14),
             infoTextStack.trailingAnchor.constraint(lessThanOrEqualTo: infoCountStack.leadingAnchor, constant: -10),
-            infoCountStack.trailingAnchor.constraint(equalTo: infoCard.trailingAnchor, constant: -16),
+            infoCountStack.trailingAnchor.constraint(equalTo: infoCard.trailingAnchor, constant: -24),
             infoCountStack.centerYAnchor.constraint(equalTo: infoCard.centerYAnchor),
         ])
 
@@ -1433,7 +1442,7 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
             infoStatusLabel.text = "未激活"
         }
         infoCountLabel.text = items.isEmpty ? "—" : "\(items.count)"
-        xixSetRemoteIcon(infoIconView, url: sourceIconURL, placeholderSymbol: "tray.full.fill")
+        xixSetRemoteIcon(infoIconView, url: sourceIconURL, placeholderSymbol: "tray.full.fill", placeholderImage: XixEmbeddedIcons.aix)
     }
 
     private func refreshCategoryButtons()
@@ -1455,6 +1464,11 @@ extension XixAixPreviewViewController
     {
         XixSourceUI.haptic()
         loadPreview()
+        // 刷新必须同时同步专属源到本地，否则点获取还是找不到应用。
+        if XixAixSourceStore.isActivated
+        {
+            Task { _ = try? await XixSourceAdder().syncExclusiveSource() }
+        }
     }
 
     private func loadPreview()
@@ -1692,21 +1706,33 @@ extension XixAixPreviewViewController
             name: item.app.name, bundleIdentifier: bundleID, iconURL: item.app.iconURL)
 
         Task { @MainActor in
-            var storeApp = self.findStoreApp(bundleIdentifier: bundleID)
+            var storeApp = self.findStoreApp(bundleIdentifier: bundleID, name: item.app.name)
             if storeApp == nil
             {
-                // 专属源还没同步到本地：先同步全部源再找一次。
-                await self.syncAllSources()
-                storeApp = self.findStoreApp(bundleIdentifier: bundleID)
+                // 直接同步专属源（不是只拉 preview），同步完再找。
+                do
+                {
+                    let syncedCount = try await XixSourceAdder().syncExclusiveSource()
+                    debugLog("[XixAix] exclusive source synced: \(syncedCount) apps")
+                }
+                catch
+                {
+                    let message = (error as? LocalizedError)?.errorDescription
+                        ?? "专属源同步失败，请检查网络后重试。"
+                    XixDownloadRecordStore.finish(id: recordID, success: false, message: message)
+                    self.showMessage(title: "同步失败", message: message)
+                    return
+                }
+                storeApp = self.findStoreApp(bundleIdentifier: bundleID, name: item.app.name)
             }
             guard let storeApp else
             {
                 XixDownloadRecordStore.finish(
                     id: recordID, success: false,
-                    message: "源里还没同步到这个应用，稍后再试。")
+                    message: "专属源已同步，但没找到这个应用。")
                 self.showMessage(
                     title: "还没同步到",
-                    message: "Aix 源里暂时没找到「\(item.app.name)」，点右上刷新同步后再试。")
+                    message: "专属源已同步，但里面没找到「\(item.app.name)」（包名 \(bundleID)）。可能源数据还没更新，等一会儿再试。")
                 return
             }
 
@@ -1736,13 +1762,24 @@ extension XixAixPreviewViewController
         }
     }
 
-    private func findStoreApp(bundleIdentifier: String) -> StoreApp?
+    private func findStoreApp(bundleIdentifier: String, name: String) -> StoreApp?
     {
-        let request = StoreApp.fetchRequest() as NSFetchRequest<StoreApp>
-        request.predicate = NSPredicate(format: "%K == %@", #keyPath(StoreApp.bundleIdentifier), bundleIdentifier)
-        request.returnsObjectsAsFaults = false
-        let matches = (try? DatabaseManager.shared.viewContext.fetch(request)) ?? []
-        // 优先内置 Aix 专属源里的那条。
+        func fetch(predicate: NSPredicate) -> [StoreApp]
+        {
+            let request = StoreApp.fetchRequest() as NSFetchRequest<StoreApp>
+            request.predicate = predicate
+            request.returnsObjectsAsFaults = false
+            return (try? DatabaseManager.shared.viewContext.fetch(request)) ?? []
+        }
+        // 先按包名（大小写不敏感），找不到再按名称兜底，
+        // 避免 preview 与专属源包名大小写/写法不一致就下载不了。
+        var matches = fetch(predicate: NSPredicate(
+            format: "%K ==[c] %@", #keyPath(StoreApp.bundleIdentifier), bundleIdentifier))
+        if matches.isEmpty
+        {
+            matches = fetch(predicate: NSPredicate(
+                format: "%K ==[c] %@", #keyPath(StoreApp.name), name))
+        }
         return matches.first { app in
             guard let sourceURL = app.source?.sourceURL else { return false }
             return XixProtectedSource.isProtectedSource(url: sourceURL)

@@ -63,6 +63,7 @@ class CertificatesViewModel: ObservableObject {
     @Published var failedImportsList: [String] = []
     
     @Published var importPasswordInput: String = ""
+    @Published var importPasswordError: String?
     @Published var showPasswordPromptForImport: Bool = false
     @Published var showImportSummary: Bool = false
     @Published var showFailuresAlert: Bool = false
@@ -118,7 +119,8 @@ class CertificatesViewModel: ObservableObject {
         return CertificateManager.shared.getAllLocalX509Certificates()
     }
     
-    func saveLocalCertificate(_ cert: ALTCertificate) {
+    @discardableResult
+    func saveLocalCertificate(_ cert: ALTCertificate) -> Bool {
         var cert = cert
         if let existing = self.certificates.first(where: { $0.serialNumber == cert.serialNumber }) {
             if cert.machineName == nil { cert.machineName = existing.machineName }
@@ -141,7 +143,7 @@ class CertificatesViewModel: ObservableObject {
             if cert.serialNumDecimal == nil { cert.serialNumDecimal = existing.serialNumDecimal }
             if cert.sourceEndpoint == nil { cert.sourceEndpoint = existing.sourceEndpoint }
         }
-        CertificateManager.shared.saveCertificate(cert)
+        return CertificateManager.shared.saveCertificate(cert)
     }
     
     func deleteLocalCertificate(serialNumber: String) {
@@ -204,19 +206,26 @@ class CertificatesViewModel: ObservableObject {
         }
     }
     
-    func startBulkImport(urls: [URL]) {
+    func startBulkImport(urls: [URL], alreadyCopied: Bool = false) {
         // Xix: 支持 zip 证书包，自动解出 p12 + 描述文件 + 密码文件。
         // 先把选中的文件复制到本机临时目录再处理：文件选择器给的是
         // security-scoped 地址，弹密码框等异步步骤之后再读原地址
         // 经常读不到（点打开没反应/导入失败的常见原因）。
         var expanded: [URL] = []
+        var expandErrors: [String] = []
         for url in urls {
-            if url.pathExtension.lowercased() == "zip" {
-                expanded.append(contentsOf: Self.expandCertificateZip(url))
-            } else if let copied = Self.copyToTemporary(url) {
-                expanded.append(copied)
+            // zip 也先复制再解压：直接解 security-scoped 原地址，
+            // 选择器消失后授权失效，解压必失败且以前不报原因。
+            let local = alreadyCopied ? url : (Self.copyToTemporary(url) ?? url)
+            if local.pathExtension.lowercased() == "zip" {
+                let result = Self.expandCertificateZipDetailed(local)
+                if let error = result.error {
+                    expandErrors.append("\(url.lastPathComponent)：\(error)")
+                } else {
+                    expanded.append(contentsOf: result.files)
+                }
             } else {
-                expanded.append(url)
+                expanded.append(local)
             }
         }
         // 密码文件（密码.txt / password.txt 等）先读，p12 免手输。
@@ -235,7 +244,9 @@ class CertificatesViewModel: ObservableObject {
             ["p12", "pfx", "pkcs12", "der", "cer", "crt", "pem", "mobileprovision"].contains($0.pathExtension.lowercased())
         }
         if importable.isEmpty {
-            self.errorMessage = "没有找到可导入的证书文件，请选择 p12、描述文件或证书 zip 包。"
+            self.errorMessage = expandErrors.isEmpty
+                ? "没有找到可导入的证书文件，请选择 p12、描述文件或证书 zip 包。"
+                : expandErrors.joined(separator: "\n")
             return
         }
         self.pendingImports     = importable.map { PendingImport(url: $0, filename: $0.lastPathComponent) }
@@ -303,8 +314,12 @@ class CertificatesViewModel: ObservableObject {
                         failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                         importFailedCount += 1
                     } else {
-                        saveLocalCertificate(altCert)
-                        recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
+                        if saveLocalCertificate(altCert) {
+                            recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
+                        } else {
+                            failedImportsList.append("\(pending.filename)：保存到钥匙串失败")
+                            importFailedCount += 1
+                        }
                     }
                     currentImportIndex += 1
                     processNextImport()
@@ -325,8 +340,12 @@ class CertificatesViewModel: ObservableObject {
                     failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                     importFailedCount += 1
                 } else {
-                    saveLocalCertificate(altCert)
-                    recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
+                    if saveLocalCertificate(altCert) {
+                        recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
+                    } else {
+                        failedImportsList.append("\(pending.filename)：保存到钥匙串失败")
+                        importFailedCount += 1
+                    }
                 }
                 currentImportIndex += 1
                 processNextImport()
@@ -335,6 +354,7 @@ class CertificatesViewModel: ObservableObject {
                 // 等选文件器完全消失再弹密码框，否则 SwiftUI 会吞掉弹窗。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
                     self.importPasswordInput         = ""
+                    self.importPasswordError         = nil
                     self.showPasswordPromptForImport = true
                 }
                 return
@@ -375,15 +395,21 @@ class CertificatesViewModel: ObservableObject {
                 failedImportsList.append("\(pending.filename)：这张证书已经导入过了")
                 importFailedCount += 1
             } else {
-                saveLocalCertificate(altCert)
-                recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
+                if saveLocalCertificate(altCert) {
+                    recordSuccessfulImport(serial: altCert.serialNumber, hasPrivateKey: true, filename: pending.filename)
+                } else {
+                    failedImportsList.append("\(pending.filename)：保存到钥匙串失败")
+                    importFailedCount += 1
+                }
             }
             self.lastUsedPassword = importPasswordInput
             self.showPasswordPromptForImport = false
             currentImportIndex += 1
             processNextImport()
         } catch ALTCertificateError.decryptionFailed {
-            self.errorMessage = pending.filename + " 密码不正确"
+            // 错误写回密码框重试，不弹第二个 alert 与密码框抢弹窗。
+            self.importPasswordError = "密码不正确，改一下再点导入。文件：\(pending.filename)"
+            self.showPasswordPromptForImport = true
         } catch {
             self.showPasswordPromptForImport = false
             failedImportsList.append("\(pending.filename)：导入失败，密码可能不对或文件已损坏")
@@ -450,7 +476,7 @@ class CertificatesViewModel: ObservableObject {
 
     /// 解压证书 zip 到临时目录，递归收集证书/描述文件/密码文件。
     /// 校验条目路径防 zip-slip，限制数量。
-    static func expandCertificateZip(_ url: URL) -> [URL] {
+    static func expandCertificateZipDetailed(_ url: URL) -> (files: [URL], error: String?) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let dest = FileManager.default.temporaryDirectory
@@ -459,7 +485,7 @@ class CertificatesViewModel: ObservableObject {
             try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
             try FileManager.default.unzipArchive(at: url, to: dest)
         } catch {
-            return []
+            return ([], "解压失败：\(error.localizedDescription)")
         }
         var results: [URL] = []
         let destPath = dest.standardizedFileURL.path
@@ -471,7 +497,11 @@ class CertificatesViewModel: ObservableObject {
                 if results.count >= 50 { break }
             }
         }
-        return results
+        return (results, nil)
+    }
+
+    static func expandCertificateZip(_ url: URL) -> [URL] {
+        expandCertificateZipDetailed(url).files
     }
     
     func createCertificate(machineName: String, type: CertificateType = .development, presentingViewController: UIViewController?) {

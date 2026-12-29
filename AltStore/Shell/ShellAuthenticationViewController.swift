@@ -35,7 +35,7 @@ final class ShellAuthenticationViewController: UIViewController
 
     /// Xix: 登录失败自动换线路重试的轮次与 30 秒超时提示。
     private var attemptCount = 0
-    private let maxAttempts = 4
+    private let maxAttempts = 6
     private var timeoutWorkItem: DispatchWorkItem?
     private var isAuthenticating = false
 
@@ -354,6 +354,14 @@ private extension ShellAuthenticationViewController
                 }
 
             case .failure(let error):
+                if XixLoginRoute.isSilent(error)
+                {
+                    DispatchQueue.main.async {
+                        self.finishAttempt()
+                        self.setStatus(nil)
+                    }
+                    return
+                }
                 debugLog("ShellAuthenticationViewController: Authentication failed (attempt \(self.attemptCount)): \(error)")
                 DispatchQueue.main.async {
                     self.finishAttempt()
@@ -362,7 +370,7 @@ private extension ShellAuthenticationViewController
                         // 换线路（轮换服务器/本机验证）+ 清失效数据后
                         // 自动重试，不用用户反复点登录。
                         let round = self.attemptCount
-                        self.setStatus("登录没通过，正在换一条线路自动重试…")
+                        self.setStatus("登录没通过，正在换一条线路自动重试…\n\(XixLoginRoute.diagnosticDetail(error))")
                         Task { @MainActor [weak self] in
                             guard let self else { return }
                             let routeName = await XixLoginRoute.prepareNextRoute(round: round)

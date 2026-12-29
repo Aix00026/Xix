@@ -143,32 +143,33 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
     }
     
     private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
-        do {
-            return try await self.signInOnce(appleID: appleID, password: password)
-        } catch {
-            // Xix: -45063 多为 adi.pb 失效。清掉后换一条 anisette 路自动重试一次。
-            let nsError = error as NSError
-            guard nsError.code == -45063 || "\(error)".contains("45063") else { throw error }
-            self.debugLog("[SignInOperation] -45063, clearing adi.pb and retrying with other anisette mode")
-            AnisetteConfigManager.shared.anisetteAdiBlob = nil
-            UserDefaults.standard.useOnDeviceAnisette.toggle()
-            do {
-                return try await self.signInOnce(appleID: appleID, password: password)
-            } catch {
-                throw OperationError.forbidden(failureReason: "Apple ID 登录验证没通过。已自动换线路重试仍失败，请等几分钟再试，或换个网络再登录。")
-            }
-        }
+        // 换线路重试由登录页统一驱动（XixLoginRoute.prepareNextRoute）：
+        // 这里不再 toggle 本机/远程、也不把原始错误包成一句人话，
+        // #115 就是包装后错误码丢失、登录页判断不出可重试，
+        // 换线路从来没执行。原始错误带阶段诊断原样上抛。
+        return try await self.signInOnce(appleID: appleID, password: password)
     }
 
     private func signInOnce(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
         self.appleIDEmailAddress = appleID
 
-        let anisetteData = try await self.getAnisetteData()
+        let anisetteData: ALTAnisetteData
+        do {
+            anisetteData = try await self.getAnisetteData()
+        } catch {
+            throw XixLoginRoute.DiagnosticError(
+                stage: .anisette,
+                routeName: XixLoginRoute.currentRouteName,
+                underlying: error)
+        }
         let handler = self.signInHandler
         
         let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
 
-        let (account, session) = try await AuthManager.shared.signIn(
+        let account: ALTAccount
+        let session: ALTAppleAPISession
+        do {
+            (account, session) = try await AuthManager.shared.signIn(
             appleID: appleID,
             password: password,
             anisetteData: anisetteData,
@@ -179,8 +180,14 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
             verificationHandler: { request in
                 try await handler.verificationCode(for: request)
             }
-        )
-        
+            )
+        } catch {
+            throw XixLoginRoute.DiagnosticError(
+                stage: .authenticate,
+                routeName: XixLoginRoute.currentRouteName,
+                underlying: error)
+        }
+
         AuthManager.shared.adsid = session.dsid
         AuthManager.shared.xcodeToken = session.authToken
         AuthManager.shared.currentAppleID = appleID
