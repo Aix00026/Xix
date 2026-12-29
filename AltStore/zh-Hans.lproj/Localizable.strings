@@ -317,6 +317,7 @@
 "Could not refresh store." = "无法刷新商店。";
 "Could not restore “%@”." = "无法恢复 “%@”。";
 "Couldn't show the pairing code in the Dynamic Island." = "无法在灵动岛显示配对码。";
+"Couldn't show the pairing code in the Dynamic Island. (%@ %d) Check Settings > Xix > Live Activities, and reinstall Xix keeping its widget extension when signing." = "无法在灵动岛显示配对码（%@ %d）。请检查「设置 > Xix > 实时活动」已开启；签名安装 Xix 时不要剥离小组件扩展，剥离后灵动岛起不来。";
 "Create" = "创建";
 "Create Backup" = "创建备份";
 "Create Certificate" = "创建证书";

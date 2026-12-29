@@ -99,8 +99,24 @@ final class PairingCodeLiveActivityManager {
             scheduleWatchdog()
             postPinNotification(pinCode: pinCode)
         } catch {
-            lastStartFailure = NSLocalizedString("Couldn't show the pairing code in the Dynamic Island.", comment: "")
-            debugLog("[PairingCodeLiveActivity] Failed to start Live Activity: \(error)")
+            // 配置已核：扩展在包内、NSSupportsLiveActivities 已开。抛错多为
+            // 签名时扩展被剥离/App Group 不匹配或系统限制：清残留重试一次，
+            // 还失败就把具体错误显示出来，不要只给一句无法显示。
+            debugLog("[PairingCodeLiveActivity] First start failed: \(error), retrying")
+            for orphan in Activity<PairingCodeAttributes>.activities {
+                Task { await orphan.end(nil, dismissalPolicy: .immediate) }
+            }
+            do {
+                activity = try Activity.request(attributes: PairingCodeAttributes(), content: content)
+                lastStartFailure = nil
+                scheduleWatchdog()
+            } catch {
+                let nsError = error as NSError
+                lastStartFailure = String(
+                    format: NSLocalizedString("Couldn't show the pairing code in the Dynamic Island. (%@ %d) Check Settings > Xix > Live Activities, and reinstall Xix keeping its widget extension when signing.", comment: ""),
+                    nsError.domain, nsError.code)
+                debugLog("[PairingCodeLiveActivity] Failed to start Live Activity: \(error)")
+            }
             postPinNotification(pinCode: pinCode)
         }
     }
@@ -147,7 +163,12 @@ final class PairingCodeLiveActivityManager {
     private func postPinNotification(pinCode: String) {
         Task {
             let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
+            var settings = await center.notificationSettings()
+            if settings.authorizationStatus == .notDetermined {
+                // 灵动岛起不来时通知是唯一兜底，没授权就当场申请一次。
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+                settings = await center.notificationSettings()
+            }
             guard settings.authorizationStatus == .authorized else { return }
             let content = UNMutableNotificationContent()
             content.title = NSLocalizedString("Pairing Code", comment: "")
