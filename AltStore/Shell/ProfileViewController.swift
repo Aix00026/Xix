@@ -49,7 +49,8 @@ final class ProfileViewController: UIViewController
     {
         case autoUpdate, appearance, storage, location
         // 虚拟定位入口先隐藏，功能代码保留，恢复时把 .location 加回即可。
-        static var allCases: [ManageRow] { [.autoUpdate, .appearance, .storage] }
+        // 自动更新入口先隐藏，功能代码保留，恢复时把 .autoUpdate 加回即可。
+        static var allCases: [ManageRow] { [.appearance, .storage] }
     }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
     private enum DiagnosticsRow: Int, CaseIterable { case log }

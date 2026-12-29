@@ -37,7 +37,8 @@ enum XixAutoUpdateSettings
     /// 必须用户主动打开，不默认替用户装新版。
     static var isEnabled: Bool
     {
-        get { UserDefaults.standard.bool(forKey: enabledKey) }
+        // 自动更新默认关（入口隐藏期间强制关，恢复入口后改回读 UserDefaults）。
+        get { false }
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
