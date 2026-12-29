@@ -95,15 +95,11 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                             storeBuildVersion: String?,
                             authTeam: ALTTeam) async throws -> InstalledApp
     {
-        // 付费 OTA 自动检测基线：打开系统安装确认前，桌面上该包名
-        // 是否已有应用、占位应用叫什么。装完后靠基线对比真检测，
-        // 不再弹「桌面装好了吗」让用户选。
-        let paidBaseline: XixInstallDetector.Snapshot? = self.context.isXixPaidSigning
-            ? XixInstallDetector.snapshot(resignedBundleIdentifier: resignedAppBundle.bundleIdentifier)
-            : nil
-        // 付费 OTA：拿云端上传地址和下面写记录并行跑，不串行等网络往返。
+        // 付费 OTA：上传地址打包时已并行预取（见 CreateIpaOperation）；
+        // 没预取到才在这里发起，并与下面写记录并行跑。
         let otaSignTask: Task<OTAUploadInfo, Error>? = self.context.isXixPaidSigning
-            ? Task { try await Self.fetchOTAUploadInfo(ipaURL: self.context.ipaURL, resignedAppBundle: resignedAppBundle) }
+            ? (self.context.xixOTASignTask
+               ?? Task { try await Self.fetchOTAUploadInfo(ipaURL: self.context.ipaURL, resignedAppBundle: resignedAppBundle) })
             : nil
         let (installedApp, isDifferentSideStore, bundleID, isSelfReinstall, isSideBackup) = try await backgroundContext.perform {
             let utis = resignedAppBundle.infoPlist[Bundle.Info.exportedUTIs] as? [[String: Any]]
@@ -217,8 +213,8 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                 // 用户点了安装还是取消、下载是否完成。旧逻辑在这里立刻
                 // 激活新记录并停用同固定 ID 的旧记录；用户取消/安装失败
                 // 时桌面还是旧应用、已安装页却变成新应用（Coda/wloc
-                // 两次串包正是这样）。现在只挂起待确认，AppsViewController 自动检测
-                // 桌面真装好后才切换记录，不弹框让用户选。
+                // 两次串包正是这样）。现在只挂起待确认，用户回 Xix
+                // 确认桌面真装好后，AppsViewController 才切换记录。
                 let sameResignedPredicate = NSPredicate(
                     format: "%K == %@ AND %K == YES",
                     #keyPath(InstalledApp.resignedBundleIdentifier),
@@ -240,9 +236,7 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                     originalBundleIdentifier: installedApp.bundleIdentifier,
                     resignedBundleIdentifier: installedApp.resignedBundleIdentifier,
                     appName: installedApp.name,
-                    createdAt: Date(),
-                    baselineInstalled: paidBaseline?.isInstalled,
-                    baselineOccupantName: paidBaseline?.occupantName
+                    createdAt: Date()
                 )
             }
             if let pendingInstall {
@@ -267,29 +261,57 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         let uploadURLStrings: [String]
         let manifestURLString: String
         let chunkSize: Int
+        let isChunked: Bool
     }
 
-    /// 向云端拿分片上传地址。可与写记录并行，省一次串行网络往返。
-    private static func fetchOTAUploadInfo(ipaURL: URL?, resignedAppBundle: ALTApplication) async throws -> OTAUploadInfo {
+    /// 单文件直传上限：云端单文件限 50MB，留余量取 48MB。
+    /// 不超过就走单文件：系统直接从存储下载整包，不经云函数
+    /// 流式拼分片（多一跳、逐片串行拉，是下载慢的大头）。
+    static let otaSingleFileLimit: Int64 = 48 * 1024 * 1024
+
+    /// 打包前预取上传地址：用应用目录大小估算（压缩后只会更小），
+    /// 估算在单文件上限内才预取，与打包并行；大包等打包后按
+    /// 精确大小分片。预取失败不挡打包，InstallApp 会重新拿。
+    static func prefetchOTAUploadInfo(resignedAppBundle: ALTApplication,
+                                      estimatedSize: Int64) -> Task<OTAUploadInfo, Error>? {
+        guard estimatedSize > 0, estimatedSize <= 44 * 1024 * 1024 else { return nil }
+        return Task {
+            try await fetchOTAUploadInfo(bundleIdentifier: resignedAppBundle.bundleIdentifier,
+                                         appName: resignedAppBundle.name,
+                                         version: resignedAppBundle.infoPlist["CFBundleShortVersionString"] as? String ?? "1.0",
+                                         size: estimatedSize)
+        }
+    }
+
+    /// 向云端拿上传地址。可与打包/写记录并行，省串行网络往返。
+    static func fetchOTAUploadInfo(ipaURL: URL?, resignedAppBundle: ALTApplication) async throws -> OTAUploadInfo {
         guard let ipaURL, FileManager.default.fileExists(atPath: ipaURL.path) else {
             throw OperationError.invalidParameters("签名包没生成，重新签名再试")
         }
         let size = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        return try await fetchOTAUploadInfo(bundleIdentifier: resignedAppBundle.bundleIdentifier,
+                                            appName: resignedAppBundle.name,
+                                            version: resignedAppBundle.infoPlist["CFBundleShortVersionString"] as? String ?? "1.0",
+                                            size: size)
+    }
+
+    private static func fetchOTAUploadInfo(bundleIdentifier: String, appName: String,
+                                           version: String, size: Int64) async throws -> OTAUploadInfo {
         if size > 500 * 1024 * 1024 {
             throw OperationError.invalidParameters("应用超过 500MB，云端安装传不了（当前 \(size / 1024 / 1024)MB）")
         }
-        let version = resignedAppBundle.infoPlist["CFBundleShortVersionString"] as? String ?? "1.0"
+        let chunked = size > otaSingleFileLimit
         let signURL = URL(string: "https://rbenfaykuxukjcojbves.supabase.co/functions/v1/aix-bind?action=ota-sign")!
         var signRequest = URLRequest(url: signURL)
         signRequest.httpMethod = "POST"
         signRequest.timeoutInterval = 30
         signRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         signRequest.httpBody = try JSONSerialization.data(withJSONObject: [
-            "bundle_id": resignedAppBundle.bundleIdentifier,
-            "app_name": resignedAppBundle.name,
+            "bundle_id": bundleIdentifier,
+            "app_name": appName,
             "version": version,
             "file_size": size,
-            "chunked": true,
+            "chunked": chunked,
         ])
         let (signData, signResponse) = try await Self.otaSession.data(for: signRequest)
         let signJSON = (try? JSONSerialization.jsonObject(with: signData)) as? [String: Any]
@@ -303,7 +325,8 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         }
         let chunkSize = (signJSON?["chunk_size"] as? NSNumber)?.intValue ?? 32 * 1024 * 1024
         return OTAUploadInfo(size: size, uploadURLStrings: uploadURLStrings,
-                             manifestURLString: manifestURLString, chunkSize: chunkSize)
+                             manifestURLString: manifestURLString, chunkSize: chunkSize,
+                             isChunked: chunked)
     }
 
     /// 上传专用会话：多连接、不等网络恢复才发、连接复用（拿地址和上传共用）。
@@ -323,25 +346,38 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
               FileManager.default.fileExists(atPath: ipaURL.path) else {
             throw OperationError.invalidParameters("签名包没生成，重新签名再试")
         }
-        let info: OTAUploadInfo
+        let actualSize = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        var info: OTAUploadInfo
         if let signTask {
             info = try await signTask.value
         } else {
             info = try await Self.fetchOTAUploadInfo(ipaURL: ipaURL, resignedAppBundle: resignedAppBundle)
         }
-        let size = info.size
+        // 预取用的是估算大小：实际包若超单文件上限，重新按精确大小拿分片地址。
+        // 分片地址的片数按精确大小算，估算的不能用。
+        if !info.isChunked && actualSize > Self.otaSingleFileLimit {
+            info = try await Self.fetchOTAUploadInfo(ipaURL: ipaURL, resignedAppBundle: resignedAppBundle)
+        }
+        let size = actualSize
         let uploadURLStrings = info.uploadURLStrings
         let manifestURLString = info.manifestURLString
         let chunkSize = info.chunkSize
         self.setProgress(50)
-        if uploadURLStrings.count == 1 && size <= Int64(chunkSize) {
+        // 上传进度按字节连续推进，不等整片传完才跳一格（看着像卡住）。
+        let progressTracker = OTAUploadProgressTracker(totalBytes: size) { [weak self] fraction in
+            self?.setProgress(50 + Int64(30 * fraction))
+        }
+        if !info.isChunked {
             guard let uploadURL = URL(string: uploadURLStrings[0]) else {
                 throw OperationError.invalidParameters("云端上传地址不对，稍后再试")
             }
             var uploadRequest = URLRequest(url: uploadURL)
             uploadRequest.httpMethod = "PUT"
             uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            let (_, uploadResponse) = try await Self.otaSession.upload(for: uploadRequest, fromFile: ipaURL)
+            let delegate = OTAUploadProgressDelegate { sent, _ in
+                progressTracker.update(index: 0, sentBytes: sent)
+            }
+            let (_, uploadResponse) = try await Self.otaSession.upload(for: uploadRequest, fromFile: ipaURL, delegate: delegate)
             guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
                 throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
             }
@@ -363,19 +399,16 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                     let index = nextIndex
                     nextIndex += 1
                     group.addTask {
-                        try await Self.uploadChunk(session: session, ipaURL: ipaURL, index: index, chunkSize: chunkSize, uploadURL: urls[index])
+                        try await Self.uploadChunk(session: session, ipaURL: ipaURL, index: index, chunkSize: chunkSize, uploadURL: urls[index], progressTracker: progressTracker)
                     }
                 }
                 while let done = try await group.next() {
                     uploaded += done
-                    if size > 0 {
-                        self.setProgress(50 + 30 * uploaded / size)
-                    }
                     if nextIndex < urls.count {
                         let index = nextIndex
                         nextIndex += 1
                         group.addTask {
-                            try await Self.uploadChunk(session: session, ipaURL: ipaURL, index: index, chunkSize: chunkSize, uploadURL: urls[index])
+                            try await Self.uploadChunk(session: session, ipaURL: ipaURL, index: index, chunkSize: chunkSize, uploadURL: urls[index], progressTracker: progressTracker)
                         }
                     }
                 }
@@ -394,7 +427,8 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
     }
 
     /// 上传单个分片：按偏移读文件 PUT，失败自动重试一次。返回本片字节数。
-    private static func uploadChunk(session: URLSession, ipaURL: URL, index: Int, chunkSize: Int, uploadURL: URL) async throws -> Int64 {
+    private static func uploadChunk(session: URLSession, ipaURL: URL, index: Int, chunkSize: Int, uploadURL: URL,
+                                    progressTracker: OTAUploadProgressTracker) async throws -> Int64 {
         let handle = try FileHandle(forReadingFrom: ipaURL)
         defer { try? handle.close() }
         try handle.seek(toOffset: UInt64(index) * UInt64(chunkSize))
@@ -407,10 +441,14 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                 var uploadRequest = URLRequest(url: uploadURL)
                 uploadRequest.httpMethod = "PUT"
                 uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                let (_, uploadResponse) = try await session.upload(for: uploadRequest, from: chunk)
+                let delegate = OTAUploadProgressDelegate { sent, _ in
+                    progressTracker.update(index: index, sentBytes: sent)
+                }
+                let (_, uploadResponse) = try await session.upload(for: uploadRequest, from: chunk, delegate: delegate)
                 guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
                     throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
                 }
+                progressTracker.update(index: index, sentBytes: Int64(chunk.count))
                 return Int64(chunk.count)
             } catch {
                 lastError = error
@@ -691,4 +729,42 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
     }
     
 
+}
+
+/// 汇总各分片已传字节，进度连续推进（不等整片传完）。
+final class OTAUploadProgressTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sentByIndex: [Int: Int64] = [:]
+    private let totalBytes: Int64
+    private let onFraction: (Double) -> Void
+
+    init(totalBytes: Int64, onFraction: @escaping (Double) -> Void) {
+        self.totalBytes = totalBytes
+        self.onFraction = onFraction
+    }
+
+    func update(index: Int, sentBytes: Int64) {
+        lock.lock()
+        sentByIndex[index] = max(sentByIndex[index] ?? 0, sentBytes)
+        let sent = sentByIndex.values.reduce(0, +)
+        lock.unlock()
+        guard totalBytes > 0 else { return }
+        onFraction(min(1, Double(sent) / Double(totalBytes)))
+    }
+}
+
+/// URLSession 上传字节回调。
+final class OTAUploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onProgress: (Int64, Int64) -> Void
+
+    init(onProgress: @escaping (Int64, Int64) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64,
+                    totalBytesExpectedToSend: Int64) {
+        onProgress(totalBytesSent, totalBytesExpectedToSend)
+    }
 }

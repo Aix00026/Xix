@@ -310,6 +310,9 @@ class InstallAppOperationContext: PipelineOperationContext
     }()
 
     var ipaURL: URL?
+    /// Xix 付费 OTA：打包（CreateIPA）时就并行向云端拿上传地址，
+    /// InstallApp 直接用，省掉签名打包后串行等一次网络往返。
+    var xixOTASignTask: Task<InstallAppOperation.OTAUploadInfo, Error>?
     var resignedAppBundle: ALTApplication?
     var installedApp: InstalledApp?
     var appBundleFingerprint: String?
