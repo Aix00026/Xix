@@ -1526,7 +1526,7 @@
 "This will delete all stored pairing files (both **Lockdown** and **Remote Pairing**). You will need to re-pair or re-import a pairing file and restart Xix." = "这将删除所有已保存的配对文件（Lockdown 和远程配对）。之后需要重新配对或重新导入配对文件，并重启 Xix。";
 "This will sign you out of Apple ID in Xix and clear the provisioned adi.pb data from your Keychain. Your active signing certificate will be preserved." = "这将退出 Apple ID 登录，并清除钥匙串中已配置的 adi.pb 数据。已激活的签名证书会保留。";
 "Waiting for connection..." = "等待连接…";
-"Welcome to Xix." = "欢迎使用 Xix。";
+"Welcome to Xix." = "欢迎使用 Xix";
 "Why do we need this?" = "为什么需要这个？";
 "Your Apple ID is used to configure apps so they can be installed on this device. Your credentials will be stored securely in this device's Keychain and sent only to Apple for authentication." = "您的 Apple ID 用于配置 App，以便它们能安装到此设备上。您的凭据会安全地存储在设备的钥匙串中，仅发送给 Apple 用于身份验证。";
 "Import Failures" = "导入失败";

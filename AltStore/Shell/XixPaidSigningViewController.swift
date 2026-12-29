@@ -96,6 +96,24 @@ final class XixPaidSigningViewController: UITableViewController
         return ProfileManager.shared.hasPrivateKey(for: cert.serialNumber, certData: cert.data)
     }
 
+    /// Apple ID 签名真可用才绿点：已登录（有活动账号）+ 免费证书
+    /// 存在且未过期 + 私钥非空。未登录/无证书/过期一律红点。
+    private func isAppleIDUsable() -> Bool
+    {
+        guard DatabaseManager.shared.activeAccount(in: DatabaseManager.shared.viewContext) != nil
+        else { return false }
+        if CertificateManager.shared.activeCertificate == nil
+        {
+            _ = try? CertificateManager.shared.loadActiveCertificate()
+        }
+        guard let cert = CertificateManager.shared.activeCertificate?.certificate,
+              !cert.privateKey.isEmpty,
+              let data = cert.data,
+              let validUntil = parseCertificate(derData: data).validUntil
+        else { return false }
+        return validUntil > Date()
+    }
+
     /// 状态点（绿=可用，红=过期/异常）；选中时点右边带勾。
     private func statusAccessory(usable: Bool, selected: Bool) -> UIView
     {
@@ -172,7 +190,8 @@ final class XixPaidSigningViewController: UITableViewController
         case .appleID:
             content.text = "Apple ID 签名"
             content.secondaryText = "免费 ID 证书，7 天续签。点这里选用，账号在「我的 → Apple ID」管理"
-            if !XixPaidSigning.isPaidModeSelected { cell.accessoryType = .checkmark }
+            cell.accessoryView = statusAccessory(usable: isAppleIDUsable(),
+                                                 selected: !XixPaidSigning.isPaidModeSelected)
 
         case .paid where profiles.isEmpty:
             content.text = "还没有付费证书"
