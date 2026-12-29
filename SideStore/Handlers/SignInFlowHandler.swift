@@ -779,9 +779,9 @@ private enum XixTwoFactorStyle {
     static func makeTitle(_ text: String) -> UILabel {
         let label = UILabel()
         label.text = text
-        label.font = .systemFont(ofSize: 20, weight: .bold)
+        label.font = .systemFont(ofSize: 28, weight: .bold)
         label.textColor = primaryText
-        label.textAlignment = .center
+        label.textAlignment = .left
         label.numberOfLines = 0
         return label
     }
@@ -789,9 +789,9 @@ private enum XixTwoFactorStyle {
     static func makeSubtitle(_ text: String) -> UILabel {
         let label = UILabel()
         label.text = text
-        label.font = .systemFont(ofSize: 14)
+        label.font = .systemFont(ofSize: 15)
         label.textColor = secondaryText
-        label.textAlignment = .center
+        label.textAlignment = .left
         label.numberOfLines = 0
         return label
     }
@@ -906,8 +906,7 @@ private final class XixTwoFactorCodeViewController: XixTwoFactorBaseViewControll
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        addCentered(XixTwoFactorStyle.makeIconBadge(symbol: "lock.shield.fill"))
-        stackView.addArrangedSubview(XixTwoFactorStyle.makeTitle("双重验证"))
+        stackView.addArrangedSubview(XixTwoFactorStyle.makeTitle("输入验证码"))
         stackView.addArrangedSubview(XixTwoFactorStyle.makeSubtitle(titleText))
 
         // 6 格验证码
@@ -1055,7 +1054,6 @@ private final class XixTwoFactorOptionsViewController: XixTwoFactorBaseViewContr
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        addCentered(XixTwoFactorStyle.makeIconBadge(symbol: "envelope.badge.shield.half.filled"))
         stackView.addArrangedSubview(XixTwoFactorStyle.makeTitle(titleText))
         stackView.addArrangedSubview(XixTwoFactorStyle.makeSubtitle(subtitleText))
 
