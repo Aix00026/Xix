@@ -38,6 +38,42 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
     public let requiresUsbmuxd: Bool = false
     var lastError: Error? = nil
 
+    /// True UDID shapes only (40 hex, or 8-16 hex with dash). Rejects
+    /// host UUIDs / service identifiers so they are never cached as UDID.
+    static func normalizedUDID(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let hex = CharacterSet(charactersIn: "0123456789ABCDEF")
+        if value.count == 40, value.unicodeScalars.allSatisfy({ hex.contains($0) }) {
+            return value
+        }
+        let parts = value.split(separator: "-")
+        if parts.count == 2, parts[0].count == 8, parts[1].count == 16,
+           value.unicodeScalars.allSatisfy({ hex.contains($0) || $0 == "-" }) {
+            return value
+        }
+        return nil
+    }
+
+    static func udid(inPlist value: Any) -> String? {
+        let keys: Set<String> = ["udid", "uniquedeviceid", "deviceid", "device_id"]
+        if let dict = value as? [String: Any] {
+            for (key, item) in dict where keys.contains(key.lowercased()) {
+                if let string = item as? String, let udid = normalizedUDID(string) {
+                    return udid
+                }
+            }
+            for item in dict.values {
+                if let udid = udid(inPlist: item) { return udid }
+            }
+        } else if let array = value as? [Any] {
+            for item in array {
+                if let udid = udid(inPlist: item) { return udid }
+            }
+        }
+        return nil
+    }
+
     private func getRustPlistString(_ node: plist_t) -> String? {
         var valPtr: UnsafeMutablePointer<Int8>? = nil
         plist_get_string_val(node, &valPtr)
@@ -2129,7 +2165,10 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
         }
 
         var altIrkHex = initialAltIrk?.map { String(format: "%02x", $0) }.joined() ?? ""
-        var pairedUdid = ""
+        // True UDID only: plist UDID/DeviceID fields, else the peer UDID
+        // captured during the handshake (fallbackUdid). The plist
+        // "identifier" is a host UUID, not a UDID — never cache it as one.
+        var pairedUdid = Self.normalizedUDID(fallbackUdid)
         var parsedPairingFile: (any PairingFile)? = nil
         if let pairedDataPtr = pairedDataPtr {
             let plistData = Data(bytes: pairedDataPtr, count: Int(pairedDataLen))
@@ -2137,12 +2176,14 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
             if let content = String(data: plistData, encoding: .utf8) {
                 parsedPairingFile = try? PairingFileParser.parse(content: content)
             }
-            if let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any] {
-                pairedUdid = plist["identifier"] as? String ?? ""
-                if let altIrkData = plist["alt_irk"] as? Data {
+            if let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) {
+                if let fromPlist = Self.udid(inPlist: plist) {
+                    pairedUdid = fromPlist
+                }
+                if let dict = plist as? [String: Any], let altIrkData = dict["alt_irk"] as? Data {
                     altIrkHex = altIrkData.map { String(format: "%02x", $0) }.joined()
                 }
-                verboseLog("[IdeviceGateway] finalizeAndSavePairedDevice() parsed pairedUdid: \(pairedUdid), altIrkHex length: \(altIrkHex.count)")
+                verboseLog("[IdeviceGateway] finalizeAndSavePairedDevice() resolved UDID present: \(pairedUdid != nil), altIrkHex length: \(altIrkHex.count)")
             }
         }
 
@@ -2159,7 +2200,8 @@ public final class IdeviceGateway: BaseDeviceGateway, DeviceGatewayAPI, @uncheck
             name: hostName,
             model: hostModel,
             pairingFilePath: outPath,
-            pairingFile: resolvedPairingFile
+            pairingFile: resolvedPairingFile,
+            udid: pairedUdid
         )
     }
 

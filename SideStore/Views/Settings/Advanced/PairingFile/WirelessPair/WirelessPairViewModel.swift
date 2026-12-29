@@ -631,11 +631,15 @@ final class WirelessPairViewModel: ObservableObject {
     /// app only reads the canonical `PairingFile_RemoteRP.plist` — without
     /// this import the paired file stayed invisible after a successful pair.
     private func registerPairedFile(_ device: MinimuxerPairedDevice) {
+        // 配对成功当场把握手拿到的 UDID 写钥匙串缓存；导入时
+        // savePairingFile 还会再解析一遍配对文件 plist 兜底。
+        PairingFileManager.shared.cacheUDID(device.udid)
         do {
             try PairingFileManager.shared.importPairingFile(
                 from: URL(fileURLWithPath: device.pairingFilePath),
                 preferred: .rppairing
             )
+            PairingFileManager.shared.cacheUDID(device.udid)
             debugLog("[WirelessPairViewModel] Registered pairing file for \(device.name)")
         } catch {
             debugLog("[WirelessPairViewModel] Failed to register pairing file at \(device.pairingFilePath): \(error)")

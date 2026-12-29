@@ -14,12 +14,17 @@ public struct PairedDeviceRecord: Sendable {
     public let model: String
     public let pairingFilePath: String
     public let pairingFile: any PairingFile
+    /// True device UDID captured during pairing (peer device), if the
+    /// handshake exposed it. Callers cache it immediately so later UDID
+    /// reads do not depend on a live FetchUDID round-trip.
+    public let udid: String?
 
-    public init(name: String, model: String, pairingFilePath: String, pairingFile: any PairingFile) {
+    public init(name: String, model: String, pairingFilePath: String, pairingFile: any PairingFile, udid: String? = nil) {
         self.name = name
         self.model = model
         self.pairingFilePath = pairingFilePath
         self.pairingFile = pairingFile
+        self.udid = udid
     }
 }
 

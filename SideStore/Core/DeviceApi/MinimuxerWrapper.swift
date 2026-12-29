@@ -507,11 +507,14 @@ public struct MinimuxerPairedDevice: Codable, Sendable {
     public let name: String
     public let model: String
     public let pairingFilePath: String
-    
-    public init(name: String, model: String, pairingFilePath: String) {
+    /// 配对握手时拿到的真 UDID（可能为空）；成功当场写钥匙串缓存。
+    public let udid: String?
+
+    public init(name: String, model: String, pairingFilePath: String, udid: String? = nil) {
         self.name = name
         self.model = model
         self.pairingFilePath = pairingFilePath
+        self.udid = udid
     }
 }
 
@@ -588,7 +591,8 @@ public final class WirelessPairWrapper {
                 completion(.success(MinimuxerPairedDevice(
                     name: device.name,
                     model: device.model,
-                    pairingFilePath: device.pairingFilePath
+                    pairingFilePath: device.pairingFilePath,
+                    udid: device.udid
                 )))
             case .failure(let error):
                 completion(.failure(error))
@@ -624,7 +628,8 @@ public final class WirelessPairWrapper {
                 completion(.success(MinimuxerPairedDevice(
                     name: device.name,
                     model: device.model,
-                    pairingFilePath: device.pairingFilePath
+                    pairingFilePath: device.pairingFilePath,
+                    udid: device.udid
                 )))
             case .failure(let error):
                 completion(.failure(error))

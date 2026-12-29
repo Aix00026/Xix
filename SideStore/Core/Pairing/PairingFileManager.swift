@@ -60,6 +60,82 @@ final class PairingFileManager: NSObject {
         return lockdown.udid
     }
 
+    /// 只接受真 UDID 形态（40 位十六进制，或 8-16 位带横杠），
+    /// 避免把无线配对文件里的 identifier（主机 UUID）误当 UDID 缓存。
+    static func normalizedUDID(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let hex = CharacterSet(charactersIn: "0123456789ABCDEF")
+        if value.count == 40, value.unicodeScalars.allSatisfy({ hex.contains($0) }) {
+            return value
+        }
+        let parts = value.split(separator: "-")
+        if parts.count == 2, parts[0].count == 8, parts[1].count == 16,
+           value.unicodeScalars.allSatisfy({ hex.contains($0) || $0 == "-" }) {
+            return value
+        }
+        return nil
+    }
+
+    /// 递归在 plist 里找 UDID / DeviceID 类字段（大小写不敏感，
+    /// 嵌套字典也找）。无线配对文件若带这些字段就能直接读出，
+    /// 不必等运行时 FetchUDID（真机 MinimuxerError 19 三次失败）。
+    static func udid(inPlist value: Any) -> String? {
+        let keys: Set<String> = ["udid", "uniquedeviceid", "deviceid", "device_id"]
+        if let dict = value as? [String: Any] {
+            for (key, item) in dict where keys.contains(key.lowercased()) {
+                if let string = item as? String, let udid = normalizedUDID(string) {
+                    return udid
+                }
+            }
+            for item in dict.values {
+                if let udid = udid(inPlist: item) { return udid }
+            }
+        } else if let array = value as? [Any] {
+            for item in array {
+                if let udid = udid(inPlist: item) { return udid }
+            }
+        }
+        return nil
+    }
+
+    static func udid(inPairingContent content: String) -> String? {
+        guard let data = content.data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        else { return nil }
+        return udid(inPlist: plist)
+    }
+
+    /// 直接解析磁盘上的配对文件 plist 取 UDID（无线 + 电脑都查，
+    /// 含 legacy 文件名）。文件是二进制 plist 也能读。
+    func pairingFileUDID() -> String? {
+        if let lockdown = lockdownUDID(), let udid = Self.normalizedUDID(lockdown) {
+            return udid
+        }
+        for mode in [PairingProtocol.rppairing, .lockdown] {
+            var urls = [effectivePairingFileURL(for: mode)]
+            urls.append(contentsOf: legacyPairingFileURLs(for: mode))
+            for url in urls {
+                guard let data = try? Data(contentsOf: url),
+                      let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+                      let udid = Self.udid(inPlist: plist)
+                else { continue }
+                return udid
+            }
+        }
+        return nil
+    }
+
+    /// 配对成功/导入成功当场把 UDID 写进钥匙串缓存，后续直接读缓存，
+    /// 不再依赖运行时 FetchUDID。返回是否写入了有效 UDID。
+    @discardableResult
+    func cacheUDID(_ raw: String?) -> Bool {
+        guard let udid = Self.normalizedUDID(raw) else { return false }
+        Keychain.shared.deviceUDID = udid
+        XixDeviceIDStore.deviceID = udid
+        return true
+    }
+
     var persistedActiveProtocol: PairingProtocol? {
         get { UserDefaults.standard.activePairingProtocol }
         set { UserDefaults.standard.activePairingProtocol = newValue }
@@ -203,6 +279,11 @@ final class PairingFileManager: NSObject {
         try contents.write(to: destinationURL, atomically: true, encoding: .utf8)
         debugLog("[PairingFile] Saved \(parsed.mode.rawValue) pairing file to: \(destinationURL.path)")
         UserDefaults.standard.isPairingReset = false
+        // 配对/导入成功当场解析 plist 里的 UDID/DeviceID 写钥匙串，
+        // 之后设备页/激活/抽奖直接读缓存，不等运行时 FetchUDID。
+        if !cacheUDID(Self.udid(inPairingContent: contents)) {
+            cacheUDID(pairingFileUDID())
+        }
         return parsed
     }
 
@@ -227,26 +308,27 @@ final class PairingFileManager: NSObject {
         persistedActiveProtocol = parsed.mode
     }
 
-    /// 统一取设备号：钥匙串缓存 → 电脑配对文件 → 已保存设备 ID →
-    /// 运行时向设备取（15 秒超时）。已配对但运行时取不到时报真实
-    /// 原因，不再误报「先配对」（#115 设备页/水晶球/激活同源问题）。
+    /// 统一取设备号：钥匙串缓存 → 配对文件 plist（无线+电脑）→
+    /// 已保存设备 ID → 运行时向设备取（15 秒超时）。已配对但运行时
+    /// 取不到时报真实原因，不再误报「先配对」。
     func resolveUDID() async throws -> String {
-        if let cached = Keychain.shared.deviceUDID, !cached.isEmpty {
+        if let cached = Self.normalizedUDID(Keychain.shared.deviceUDID) {
             return cached
         }
-        if let lockdown = lockdownUDID() {
-            Keychain.shared.deviceUDID = lockdown
-            return lockdown
+        if let fromFile = pairingFileUDID() {
+            cacheUDID(fromFile)
+            return fromFile
         }
-        if let saved = XixDeviceIDStore.deviceID, !saved.isEmpty {
+        if let saved = Self.normalizedUDID(XixDeviceIDStore.deviceID) {
+            cacheUDID(saved)
             return saved
         }
         let paired = hasPairingFile(for: .rppairing) || hasPairingFile(for: .lockdown)
         // 诊断链：每一步结果都记下来，失败时整段显示，定位卡在哪。
         var steps: [String] = []
         steps.append("钥匙串缓存：无")
-        steps.append("电脑配对文件：\(hasPairingFile(for: .lockdown) ? "有（不带设备号或解析不到）" : "无")")
-        steps.append("无线配对文件：\(hasPairingFile(for: .rppairing) ? "有" : "无")")
+        steps.append("电脑配对文件：\(hasPairingFile(for: .lockdown) ? "有（plist 里没解析到 UDID/DeviceID）" : "无")")
+        steps.append("无线配对文件：\(hasPairingFile(for: .rppairing) ? "有（plist 里没解析到 UDID/DeviceID）" : "无")")
         steps.append("已保存设备 ID：无")
         var lastError: Error?
         for attempt in 1...3 {
