@@ -21,6 +21,9 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
     private let spaceViewController = SpacePlaceholderViewController()
     private let profileViewController = ProfileViewController()
 
+    /// 全页面飘雪：覆盖源/应用/我的三页，从屏幕最上飘到最下，不挡触摸
+    private let snowOverlayView = XixSnowView()
+
     /// 源页：复用底座 Sources storyboard 的 sourcesViewController，
     /// 一期提升为一级页签（原为模态弹出）。
     private lazy var sourcesNavigationController: UINavigationController = {
@@ -72,6 +75,17 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
         viewControllers = [sourcesNavigationController, appsNavigationController, profileNavigationController] // 空间容器做好再放回
         selectedIndex = 1 // Xix: 打开落在应用页
 
+        snowOverlayView.isUserInteractionEnabled = false
+        snowOverlayView.backgroundColor = .clear
+        snowOverlayView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(snowOverlayView)
+        NSLayoutConstraint.activate([
+            snowOverlayView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            snowOverlayView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            snowOverlayView.topAnchor.constraint(equalTo: view.topAnchor),
+            snowOverlayView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+
         tabBar.tintColor = ShellTheme.accentColor
         // 系统液态玻璃：用标准 UITabBar 默认材质（iOS 26+ 自动 Liquid Glass，
         // 低版本系统毛玻璃兜底），不自画假玻璃、不设不透明背景。
@@ -99,6 +113,13 @@ final class ShellTabBarController: UITabBarController, UITabBarControllerDelegat
         NotificationCenter.default.addObserver(
             self, selector: #selector(applyAppearance),
             name: ShellTheme.appearanceDidChangeNotification, object: nil)
+    }
+
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        // 飘雪始终压在三页内容（含导航栏/底栏）之上整页飘
+        view.bringSubviewToFront(snowOverlayView)
     }
 
     override func viewWillAppear(_ animated: Bool)

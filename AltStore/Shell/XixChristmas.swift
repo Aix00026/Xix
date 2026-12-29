@@ -18,17 +18,27 @@ final class XixSnowView: UIView
     override func layoutSubviews()
     {
         super.layoutSubviews()
-        guard emitter == nil, bounds.width > 0 else { return }
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if let emitter
+        {
+            // 全屏覆盖时尺寸会变（旋转/分屏），发射线始终贴屏幕最上方整宽
+            emitter.frame = bounds
+            emitter.emitterPosition = CGPoint(x: bounds.width / 2, y: -10)
+            emitter.emitterSize = CGSize(width: bounds.width, height: 1)
+            return
+        }
         let layer = CAEmitterLayer()
+        layer.frame = bounds
         layer.emitterPosition = CGPoint(x: bounds.width / 2, y: -10)
         layer.emitterSize = CGSize(width: bounds.width, height: 1)
         layer.emitterShape = .line
         let cell = CAEmitterCell()
-        cell.birthRate = 6
-        cell.lifetime = 14
-        cell.velocity = 28
-        cell.velocityRange = 14
-        cell.yAcceleration = 6
+        // 全页面飘雪：从最上飘到最下约 9 秒，速度适中不快不慢
+        cell.birthRate = 8
+        cell.lifetime = 12
+        cell.velocity = 55
+        cell.velocityRange = 18
+        cell.yAcceleration = 8
         cell.xAcceleration = 4
         cell.scale = 0.05
         cell.scaleRange = 0.035
@@ -78,7 +88,7 @@ final class XixChristmasHeaderView: UIView
     var onCrystalBallTap: (() -> Void)?
 
     private let titleLabel = UILabel()
-    private let snowView = XixSnowView()
+    // 飘雪已改全页面覆盖（ShellTabBarController），头部不再单独飘，避免双倍
     private let ballButton = UIButton(type: .custom)
 
     override init(frame: CGRect)
@@ -93,10 +103,6 @@ final class XixChristmasHeaderView: UIView
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(titleLabel)
 
-        snowView.isUserInteractionEnabled = false
-        snowView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(snowView)
-
         ballButton.accessibilityLabel = "圣诞水晶球，每日抽奖"
         ballButton.addTarget(self, action: #selector(ballTapped), for: .touchUpInside)
         ballButton.translatesAutoresizingMaskIntoConstraints = false
@@ -105,10 +111,6 @@ final class XixChristmasHeaderView: UIView
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            snowView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            snowView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            snowView.topAnchor.constraint(equalTo: topAnchor),
-            snowView.bottomAnchor.constraint(equalTo: bottomAnchor),
             ballButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             ballButton.topAnchor.constraint(equalTo: topAnchor, constant: 56),
             ballButton.widthAnchor.constraint(equalToConstant: 68),
