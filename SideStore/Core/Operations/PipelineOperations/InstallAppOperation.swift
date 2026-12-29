@@ -197,8 +197,28 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         
         // Phase 3: Post-install CoreData write — update refreshedDate
         if !isDifferentSideStore && !isSelfReinstall && !isSideBackup {
+            let isPaidSigning = self.context.isXixPaidSigning
             await backgroundContext.perform {
                 installedApp.refreshedDate = Date()
+                if isPaidSigning {
+                    // 付费 OTA 已上传并打开系统安装确认后才激活本条记录；
+                    // 上传失败/没走到这一步不产生「已安装」幽灵记录。
+                    // 付费固定 ID 描述文件把不同应用改成同一个包名，
+                    // 手机上同一包名只能存在一个应用：新装的会顶掉旧的，
+                    // 所以同包名的其他应用记录必须停用，否则已安装页
+                    // 同时显示两个、其中一个桌面上根本没有（记录串了）。
+                    installedApp.isActive = true
+                    let sameResignedPredicate = NSPredicate(
+                        format: "%K == %@",
+                        #keyPath(InstalledApp.resignedBundleIdentifier),
+                        installedApp.resignedBundleIdentifier
+                    )
+                    for other in InstalledApp.all(satisfying: sameResignedPredicate, in: backgroundContext)
+                    where other.bundleIdentifier != installedApp.bundleIdentifier
+                        && other.bundleIdentifier != StoreApp.altstoreAppID {
+                        other.isActive = false
+                    }
+                }
             }
         }
         
@@ -349,23 +369,24 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         }
         
         let target = self.context.targetBundleIdentifier
+        // 候选必须包含按原包名查到的记录：换签名方式（ID 签↔付费签）
+        // 时 custom/resigned 包名都会变，只按那两个查会漏掉旧记录、
+        // 再建一条重复的。
         let predicate = NSPredicate(
-            format: "(%K == %@) OR (%K == %@)",
+            format: "(%K == %@) OR (%K == %@) OR (%K == %@)",
+            #keyPath(InstalledApp.bundleIdentifier), self.context.bundleIdentifier,
             #keyPath(InstalledApp.customBundleIdentifier), target,
             #keyPath(InstalledApp.resignedBundleIdentifier), resignedAppBundle.bundleIdentifier
         )
         let customCertSerial = self.context.overrideSigningCertificate?.serialNumber
-        // 付费固定 ID 描述文件会把不同应用改成同一个包名，Xix 自身
-        // 记录的 custom/resigned 包名可能与新应用撞上。优先按原包名
-        // 匹配，且绝不把别的应用记到 Xix 自身记录上（否则装完已安装页
-        // 只剩 Xix、新应用不显示）。
+        // 付费固定 ID 描述文件会把不同应用改成同一个包名，custom/resigned
+        // 包名撞上不代表是同一个应用。只能按原包名匹配已有记录：
+        // 绝不复用别的应用（包括 Xix 自身）的记录，否则新应用会把旧应用
+        // 的记录覆盖串掉（名字图标变了、桌面上还是旧应用）。没有原包名
+        // 匹配就新建一条，各应用记录各归各。
         let candidates = InstalledApp.all(satisfying: predicate, in: backgroundContext)
         let originalBundleID = self.context.bundleIdentifier
         let matchedApp = candidates.first { $0.bundleIdentifier == originalBundleID }
-            ?? candidates.first {
-                $0.bundleIdentifier != StoreApp.altstoreAppID
-                    || originalBundleID == StoreApp.altstoreAppID
-            }
         let installedApp: InstalledApp
         if let matchedApp {
             installedApp = matchedApp
@@ -377,6 +398,10 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                 storeBuildVersion: storeBuildVersion,
                 context: backgroundContext
             )
+            // 新记录先不激活（模型默认值是激活）：付费 OTA 真正打开
+            // 系统安装确认后 Phase 3 才激活，失败不留幽灵记录；
+            // ID 签走配对安装，updateActiveAppsStatus 会按名额激活。
+            installedApp.isActive = false
         }
         if !Self.isDifferentSideStoreContainer(installedApp, resignedAppBundle) {
             installedApp.update(
@@ -497,9 +522,11 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                                         provisioningProfiles: [String: ALTProvisioningProfile],
                                         in backgroundContext: NSManagedObjectContext
     ){
-        // 付费证书不占免费 3 名额，装完必须活跃、已安装页要显示。
+        // 付费证书不占免费 3 名额，但这里是安装前：不能提前激活，
+        // 否则上传失败/用户取消系统安装确认也会留下一条「已安装」
+        // 幽灵记录。激活放到 OTA 上传完成、打开系统确认之后的
+        // Phase 3（见 installApp），并在那里停用同包名的旧记录。
         if self.context.isXixPaidSigning {
-            installedApp.isActive = true
             return
         }
         if let sideloadedAppsLimit = UserDefaults.standard.activeAppsLimit,
