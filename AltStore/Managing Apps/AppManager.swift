@@ -119,7 +119,7 @@ final class AppManager: ObservableObject, @unchecked Sendable
                 #endif
 
                 let active = installedApps.filter { !$0.isDeleted }
-                let ids = Set(active.map(\.resignedBundleIdentifier))
+                let ids = Set(active.map(\.bundleIdentifier)) // Xix: cache dirs are named by original bundle ID
                 let sigs = Set(active.compactMap(\.appBundleFingerprint))
                 // P0-4: expiration warnings cover every active installed app.
                 let appsForWarnings = active.filter { $0.isActive }

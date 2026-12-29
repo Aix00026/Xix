@@ -217,7 +217,15 @@ private extension MaintenanceManager {
         await context.perform {
             let fetchRequest: NSFetchRequest<InstalledApp> = InstalledApp.fetchRequest()
             let installedApps = (try? context.fetch(fetchRequest)) ?? []
-            let appsByBundleID = Dictionary(installedApps.map { ($0.resignedBundleIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+            // Xix: cache dirs are named by original bundle ID; keep resigned ID as a
+            // fallback key so pre-partition legacy directories still match their app.
+            var appsByBundleID: [String: InstalledApp] = [:]
+            for app in installedApps where appsByBundleID[app.resignedBundleIdentifier] == nil {
+                appsByBundleID[app.resignedBundleIdentifier] = app
+            }
+            for app in installedApps {
+                appsByBundleID[app.bundleIdentifier] = app
+            }
 
             var didMutate = false
             let appsDir = InstalledApp.appsDirectoryURL
@@ -278,7 +286,7 @@ private extension MaintenanceManager {
             for app in installedApps {
                 guard app.bundleIdentifier != app.resignedBundleIdentifier else { continue }
 
-                let legacyCertURL = appsDir.appendingPathComponent(app.bundleIdentifier).appendingPathComponent("signing_certificate.der")
+                let legacyCertURL = appsDir.appendingPathComponent(app.resignedBundleIdentifier).appendingPathComponent("signing_certificate.der")
                 let targetCertURL = app.signingCertificateURL
 
                 guard fileManager.fileExists(atPath: legacyCertURL.path) else { continue }
@@ -287,11 +295,11 @@ private extension MaintenanceManager {
                     if !fileManager.fileExists(atPath: targetCertURL.path) {
                         let targetDir = targetCertURL.deletingLastPathComponent()
                         try fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true, attributes: nil)
-                        try fileManager.moveItem(at: legacyCertURL, to: targetCertURL)
-                    } else {
-                        try fileManager.removeItem(at: legacyCertURL)
+                        // Xix: copy, don't move/delete — paid-signed apps all shared the
+                        // resigned-ID directory, other apps may still need this cert.
+                        try fileManager.copyItem(at: legacyCertURL, to: targetCertURL)
                     }
-                    debugLog("[MaintenanceManager] Migrated signing cert for '\(app.bundleIdentifier)' -> '\(app.resignedBundleIdentifier)'")
+                    debugLog("[MaintenanceManager] Migrated signing cert for '\(app.bundleIdentifier)' from resigned-ID cache dir")
                 } catch {
                     debugLog("[MaintenanceManager] Failed to migrate signing cert from '\(legacyCertURL.path)': \(error)")
                 }

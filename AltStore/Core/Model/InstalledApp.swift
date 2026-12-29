@@ -66,7 +66,12 @@ public extension InstalledAppProtocol {
     var appBundleFingerprint: String? { nil }
     
     var directoryURL: URL {
-        return InstalledApp.appsDirectoryURL.appendingPathComponent(self.resignedBundleIdentifier)
+        // Xix: cache is partitioned by the ORIGINAL bundle identifier.
+        // Paid certificates rewrite every app to one fixed resigned ID, so
+        // keying by resignedBundleIdentifier made all paid-signed apps share
+        // one directory (Refreshed.ipa / profiles / Info.plist / cert
+        // overwrote each other, deleting one wiped the others' cache).
+        return InstalledApp.appsDirectoryURL.appendingPathComponent(self.bundleIdentifier)
     }
     
     var fileURL: URL {
@@ -84,7 +89,8 @@ public extension InstalledAppProtocol {
     }
     
     var alternateIconURL: URL {
-        let bundleID = self.customBundleIdentifier ?? self.resignedBundleIdentifier
+        // Xix: alternate icon cache also keyed by original bundle ID (see directoryURL).
+        let bundleID = self.bundleIdentifier
         let appSupport = FileManager.default.applicationSupportDirectory
         return appSupport.appendingPathComponent("AppIcons", isDirectory: true).appendingPathComponent("\(bundleID).png")
     }

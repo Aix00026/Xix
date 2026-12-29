@@ -10,10 +10,10 @@ import Foundation
 
 public extension FileManager {
     func backupDirectoryURL(for app: InstalledApp) -> URL? {
-        return self.backupDirectoryURL(forBundleIdentifier: app.resignedBundleIdentifier)
+        return self.backupDirectoryURL(forBundleIdentifier: app.bundleIdentifier) // Xix: original ID; paid fixed resigned ID would merge every app's backup
     }
 
     func deleteBackup(for app: InstalledApp) throws {
-        try self.deleteBackup(forBundleIdentifier: app.resignedBundleIdentifier)
+        try self.deleteBackup(forBundleIdentifier: app.bundleIdentifier)
     }
 }
