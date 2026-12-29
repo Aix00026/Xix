@@ -107,217 +107,177 @@ struct WirelessPairView: View {
                 .padding(.top, 16)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
-            // Status orb: layered glow, rotating light ring, orbiting
-            // sparks and radar ripples while advertising.
-                ZStack {
-                    // Soft breathing glow behind everything
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [orbColor.opacity(viewModel.isAdvertising ? 0.38 : 0.20), orbColor.opacity(0.10), Color.clear],
-                                center: .center,
-                                startRadius: 10,
-                                endRadius: 130
-                            )
+            // Status scene, no circle anywhere: a Xix Christmas tree
+            // under a snowy night sky — twinkling lights, a lit house,
+            // pines and a moon. While advertising, sparks rise from
+            // the star; once paired, the star turns green with a check.
+            ZStack {
+                // Moon and stars
+                Image(systemName: "moon.fill")
+                    .font(.system(size: 30))
+                    .foregroundColor(Color(red: 1.0, green: 0.93, blue: 0.72))
+                    .shadow(color: Color.yellow.opacity(0.65), radius: 10)
+                    .offset(x: 128, y: -86)
+                ForEach(0..<12, id: \.self) { index in
+                    Image(systemName: "sparkle")
+                        .font(.system(size: index % 3 == 0 ? 11 : 7))
+                        .foregroundColor(Color.white.opacity(breathing ? 0.95 : 0.35))
+                        .offset(
+                            x: [-150.0, -112.0, -74.0, -38.0, 42.0, 82.0, 150.0, -132.0, -56.0, 64.0, 116.0, -92.0][index],
+                            y: [-92.0, -58.0, -96.0, -70.0, -94.0, -64.0, -44.0, -26.0, -104.0, -102.0, -88.0, -38.0][index]
                         )
-                        .frame(width: 270, height: 270)
-                        .scaleEffect(breathing ? 1.12 : 0.96)
-                        .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: breathing)
-
-                    // Slow dashed halo turning the other way
-                    Circle()
-                        .stroke(
-                            orbColor.opacity(0.28),
-                            style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 11])
+                        .animation(
+                            .easeInOut(duration: 1.6).repeatForever(autoreverses: true).delay(Double(index) * 0.22),
+                            value: breathing
                         )
-                        .frame(width: 196, height: 196)
-                        .rotationEffect(.degrees(rotating ? -360 : 0))
-                        .animation(.linear(duration: 26).repeatForever(autoreverses: false), value: rotating)
-
-                    // Radar ripples expanding outward while advertising
-                    if viewModel.isAdvertising {
-                        ForEach(0..<4, id: \.self) { index in
-                            Circle()
-                                .stroke(
-                                    AngularGradient(
-                                        gradient: Gradient(colors: [Color.accentColor.opacity(0.65), Color.cyan.opacity(0.25), Color.accentColor.opacity(0.65)]),
-                                        center: .center
-                                    ),
-                                    lineWidth: 2.5 - Double(index) * 0.4
-                                )
-                                .frame(width: 108, height: 108)
-                                .scaleEffect(ripple ? 2.45 : 0.85)
-                                .opacity(ripple ? 0.0 : 0.75)
-                                .animation(
-                                    .easeOut(duration: 2.8)
-                                        .repeatForever(autoreverses: false)
-                                        .delay(Double(index) * 0.7),
-                                    value: ripple
-                                )
-                        }
-                    }
-
-                    // Bright arc ring sweeping around the orb
-                    Circle()
-                        .trim(from: 0, to: 0.72)
-                        .stroke(
-                            AngularGradient(
-                                gradient: Gradient(colors: [Color.clear, orbColor.opacity(0.15), orbColor, Color.white.opacity(0.9)]),
-                                center: .center
-                            ),
-                            style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
-                        )
-                        .frame(width: 148, height: 148)
-                        .rotationEffect(.degrees(rotating ? 360 : 0))
-                        .animation(.linear(duration: 5).repeatForever(autoreverses: false), value: rotating)
-                        .opacity(viewModel.isAdvertising || stage == .paired ? 1.0 : 0.55)
-
-                    // Orbiting sparks
-                    ZStack {
-                        ForEach(0..<3, id: \.self) { index in
-                            Circle()
-                                .fill(index == 0 ? Color.white : orbColor)
-                                .frame(width: index == 0 ? 7 : 5, height: index == 0 ? 7 : 5)
-                                .shadow(color: orbColor.opacity(0.8), radius: 5)
-                                .offset(x: [0.0, 84.0, -84.0][index], y: [-97.0, 49.0, 49.0][index])
-                        }
-                    }
-                    .rotationEffect(.degrees(rotating ? 360 : 0))
-                    .animation(.linear(duration: 9).repeatForever(autoreverses: false), value: rotating)
-                    .opacity(viewModel.isAdvertising ? 1.0 : 0.45)
-
-                    // Xix crystal ball: one refined circle holding a tiny
-                    // snowy night — moon, pines, a lit house and snow —
-                    // under glass. No box anywhere on this page.
-                    ZStack {
-                        // Night sky inside the ball
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    gradient: Gradient(colors: [Color(red: 0.05, green: 0.10, blue: 0.28), orbColor.opacity(0.85), Color(red: 0.02, green: 0.05, blue: 0.16)]),
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                        // Moon
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.93, blue: 0.72))
-                            .frame(width: 17, height: 17)
-                            .shadow(color: Color.yellow.opacity(0.65), radius: 7)
-                            .offset(x: 27, y: -31)
-                        // Pine silhouettes
-                        ForEach(0..<5, id: \.self) { index in
-                            Image(systemName: "tree.fill")
-                                .font(.system(size: [30.0, 40.0, 26.0, 36.0, 24.0][index]))
-                                .foregroundColor(Color(red: 0.04, green: 0.16, blue: 0.14).opacity(0.92))
-                                .offset(x: [-38.0, -20.0, 2.0, 24.0, 40.0][index], y: [16.0, 10.0, 18.0, 12.0, 18.0][index])
-                        }
-                        // Lit house
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(Color(red: 0.30, green: 0.18, blue: 0.10))
-                                .frame(width: 24, height: 17)
-                            Image(systemName: "triangle.fill")
-                                .font(.system(size: 20))
-                                .foregroundColor(Color.white.opacity(0.92))
-                                .offset(y: -13)
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(Color(red: 1.0, green: 0.78, blue: 0.32))
-                                .frame(width: 7, height: 8)
-                                .shadow(color: Color.orange.opacity(0.9), radius: 5)
-                        }
-                        .offset(x: -6, y: 24)
-                        // Snow ground
-                        Ellipse()
-                            .fill(Color.white.opacity(0.96))
-                            .frame(width: 118, height: 42)
-                            .offset(y: 52)
-                        // Falling snow inside the ball
-                        ForEach(0..<14, id: \.self) { index in
-                            Circle()
-                                .fill(Color.white.opacity(0.85))
-                                .frame(width: index % 3 == 0 ? 3.4 : 2.2, height: index % 3 == 0 ? 3.4 : 2.2)
-                                .offset(
-                                    x: [-42.0, -30.0, -18.0, -7.0, 5.0, 16.0, 29.0, 41.0, -36.0, -12.0, 10.0, 34.0, -24.0, 22.0][index],
-                                    y: [-34.0, -12.0, -40.0, -22.0, -36.0, -16.0, -42.0, -20.0, 2.0, 6.0, -2.0, 4.0, -28.0, -30.0][index]
-                                )
-                        }
-                        // Glass: top-left sheen + fine double rim
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [Color.white.opacity(0.50), Color.clear],
-                                    center: UnitPoint(x: 0.30, y: 0.20),
-                                    startRadius: 2,
-                                    endRadius: 66
-                                )
-                            )
-                        Ellipse()
-                            .fill(Color.white.opacity(0.34))
-                            .frame(width: 42, height: 19)
-                            .blur(radius: 6)
-                            .rotationEffect(.degrees(-24))
-                            .offset(x: -20, y: -34)
-                        Circle()
-                            .stroke(Color.white.opacity(0.55), lineWidth: 1.2)
-                        Circle()
-                            .stroke(orbColor.opacity(0.45), lineWidth: 3)
-                            .padding(2.5)
-                    }
-                    .frame(width: 118, height: 118)
-                    .clipShape(Circle())
-                    .scaleEffect(breathing && viewModel.isAdvertising ? 1.07 : 1.0)
-                    .shadow(color: orbColor.opacity(viewModel.isAdvertising ? 0.55 : 0.30), radius: 18, y: 6)
-                    .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: breathing)
-
-                    // Santa hat tipped on the ball, Xix-style
-                    ZStack {
-                        Ellipse()
-                            .fill(Color.white)
-                            .frame(width: 46, height: 13)
-                        Image(systemName: "triangle.fill")
-                            .font(.system(size: 34))
-                            .foregroundColor(Color(red: 0.85, green: 0.12, blue: 0.16))
-                            .rotationEffect(.degrees(24))
-                            .offset(x: 8, y: -15)
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 12, height: 12)
-                            .offset(x: 24, y: -27)
-                    }
-                    .offset(x: 30, y: -58)
-                    .shadow(color: Color.black.opacity(0.25), radius: 4, y: 2)
-
-                    // Crystal-ball base the circle rests on
-                    VStack(spacing: 0) {
-                        Capsule()
-                            .fill(LinearGradient(gradient: Gradient(colors: [Color(red: 0.45, green: 0.32, blue: 0.16), Color(red: 0.72, green: 0.54, blue: 0.26), Color(red: 0.40, green: 0.28, blue: 0.13)]), startPoint: .leading, endPoint: .trailing))
-                            .frame(width: 74, height: 11)
-                        Capsule()
-                            .fill(Color(red: 0.30, green: 0.21, blue: 0.10))
-                            .frame(width: 92, height: 8)
-                    }
-                    .offset(y: 66)
-
-                    Group {
-                        if stage == .paired && !viewModel.isAdvertising {
-                            Image(systemName: "checkmark")
-                                .transition(.scale.combined(with: .opacity))
-                        } else if stage == .developerMode {
-                            Image(systemName: "gearshape.fill")
-                                .transition(.scale.combined(with: .opacity))
-                        } else {
-                            Image(systemName: "antenna.radiowaves.left.and.right")
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                    .font(.system(size: 27, weight: .semibold))
-                    .foregroundColor(.white)
-                    .shadow(color: Color.black.opacity(0.18), radius: 3, y: 1)
                 }
-                .frame(height: 240)
-                .padding(.top, viewModel.isAdvertising ? 16 : 0)
-                .padding(.bottom, viewModel.isAdvertising ? 16 : 0)
+
+                // Distant pines along the horizon
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach(0..<9, id: \.self) { index in
+                        Image(systemName: "tree.fill")
+                            .font(.system(size: [34.0, 48.0, 38.0, 54.0, 42.0, 56.0, 40.0, 50.0, 36.0][index]))
+                            .foregroundColor(Color(red: 0.05, green: 0.20, blue: 0.18).opacity(0.85))
+                    }
+                }
+                .offset(y: 58)
+
+                // Lit house on the left
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(red: 0.32, green: 0.19, blue: 0.11))
+                        .frame(width: 52, height: 38)
+                    Image(systemName: "triangle.fill")
+                        .font(.system(size: 44))
+                        .foregroundColor(Color.white.opacity(0.95))
+                        .offset(y: -28)
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color(red: 1.0, green: 0.78, blue: 0.32))
+                        .frame(width: 13, height: 15)
+                        .shadow(color: Color.orange.opacity(0.95), radius: 8)
+                        .offset(x: -12, y: 2)
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color(red: 0.20, green: 0.11, blue: 0.06))
+                        .frame(width: 13, height: 24)
+                        .offset(x: 13, y: 7)
+                }
+                .offset(x: -118, y: 52)
+
+                // Sparks rising from the star while advertising
+                if viewModel.isAdvertising {
+                    ForEach(0..<9, id: \.self) { index in
+                        Image(systemName: "sparkles")
+                            .font(.system(size: index % 3 == 0 ? 15 : 10))
+                            .foregroundColor(index % 2 == 0 ? Color.yellow : Color.cyan)
+                            .offset(
+                                x: [-52.0, -34.0, -16.0, 0.0, 16.0, 34.0, 52.0, -8.0, 8.0][index],
+                                y: ripple ? -128 : -58
+                            )
+                            .opacity(ripple ? 0.0 : 1.0)
+                            .animation(
+                                .easeOut(duration: 2.4)
+                                    .repeatForever(autoreverses: false)
+                                    .delay(Double(index) * 0.27),
+                                value: ripple
+                            )
+                    }
+                }
+
+                // The tree: three layered tiers, trunk, twinkling lights
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(red: 0.30, green: 0.18, blue: 0.10))
+                        .frame(width: 16, height: 26)
+                        .offset(y: 86)
+                    Image(systemName: "triangle.fill")
+                        .font(.system(size: 118))
+                        .foregroundColor(Color(red: 0.06, green: 0.34, blue: 0.22))
+                        .offset(y: 42)
+                    Image(systemName: "triangle.fill")
+                        .font(.system(size: 92))
+                        .foregroundColor(Color(red: 0.08, green: 0.42, blue: 0.27))
+                        .offset(y: 2)
+                    Image(systemName: "triangle.fill")
+                        .font(.system(size: 64))
+                        .foregroundColor(Color(red: 0.10, green: 0.50, blue: 0.32))
+                        .offset(y: -38)
+                    // Snow resting on the tiers
+                    Capsule()
+                        .fill(Color.white.opacity(0.85))
+                        .frame(width: 64, height: 7)
+                        .offset(y: 24)
+                    Capsule()
+                        .fill(Color.white.opacity(0.85))
+                        .frame(width: 44, height: 6)
+                        .offset(y: -16)
+                    // Twinkling ornaments
+                    ForEach(0..<14, id: \.self) { index in
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: index % 3 == 0 ? 9 : 7))
+                            .foregroundColor(
+                                [Color.red, Color.yellow, Color.cyan, Color.orange, Color.pink][index % 5]
+                                    .opacity(breathing ? 1.0 : 0.35)
+                            )
+                            .shadow(color: Color.yellow.opacity(0.7), radius: breathing ? 6 : 1)
+                            .offset(
+                                x: [0.0, -14.0, 15.0, -24.0, 6.0, 26.0, -34.0, -8.0, 18.0, 38.0, -44.0, -20.0, 2.0, 30.0][index],
+                                y: [-52.0, -34.0, -30.0, -8.0, -4.0, -10.0, 18.0, 22.0, 20.0, 24.0, 48.0, 50.0, 54.0, 52.0][index]
+                            )
+                            .animation(
+                                .easeInOut(duration: 0.9).repeatForever(autoreverses: true).delay(Double(index) * 0.16),
+                                value: breathing
+                            )
+                    }
+                    // Star on top; green once paired
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 34))
+                        .foregroundColor(stage == .paired && !viewModel.isAdvertising ? Color.green : Color.yellow)
+                        .shadow(color: (stage == .paired && !viewModel.isAdvertising ? Color.green : Color.yellow).opacity(0.85), radius: breathing ? 14 : 6)
+                        .scaleEffect(breathing ? 1.14 : 0.94)
+                        .rotationEffect(.degrees(rotating ? 360 : 0))
+                        .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: breathing)
+                        .animation(.linear(duration: 24).repeatForever(autoreverses: false), value: rotating)
+                        .offset(y: -82)
+                    // Santa hat tipped beside the star, Xix-style
+                    ZStack {
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: 40, height: 11)
+                        Image(systemName: "triangle.fill")
+                            .font(.system(size: 30))
+                            .foregroundColor(Color(red: 0.85, green: 0.12, blue: 0.16))
+                            .rotationEffect(.degrees(26))
+                            .offset(x: 7, y: -13)
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(Color.white)
+                            .offset(x: 21, y: -24)
+                    }
+                    .offset(x: 34, y: -72)
+                    .shadow(color: Color.black.opacity(0.25), radius: 4, y: 2)
+                }
+                .offset(x: 18, y: 6)
+                .opacity(stage == .developerMode ? 0.8 : 1.0)
+
+                // Paired check beside the tree
+                if stage == .paired && !viewModel.isAdvertising {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 44))
+                        .foregroundColor(Color.green)
+                        .shadow(color: Color.green.opacity(0.7), radius: 10)
+                        .offset(x: 118, y: 30)
+                        .transition(.scale.combined(with: .opacity))
+                }
+
+                // Snowy ground the scene stands on
+                Capsule()
+                    .fill(Color.white.opacity(0.96))
+                    .frame(width: 340, height: 34)
+                    .offset(y: 104)
+            }
+            .frame(height: 240)
+            .padding(.top, viewModel.isAdvertising ? 16 : 0)
+            .padding(.bottom, viewModel.isAdvertising ? 16 : 0)
 
                 // Status Info
                 VStack(spacing: 8) {
@@ -526,13 +486,6 @@ struct WirelessPairView: View {
                     )
             }
         }
-    }
-
-    private var orbColor: Color {
-        if stage == .paired && !viewModel.isAdvertising {
-            return .green
-        }
-        return .accentColor
     }
 
     private func togglePairing() {
