@@ -40,13 +40,13 @@ final class XixSnowView: UIView
         {
             let cell = CAEmitterCell()
             cell.birthRate = birthRate
-            cell.lifetime = 18
+            cell.lifetime = 26
             cell.lifetimeRange = 4
             cell.velocity = velocity
             cell.velocityRange = 8
             cell.emissionLongitude = .pi / 2 // 朝下
             cell.emissionRange = 0.05 // 几乎笔直，只有一点点自然散开
-            cell.yAcceleration = 2
+            cell.yAcceleration = 0
             cell.xAcceleration = 0
             cell.scale = scale
             cell.scaleRange = scaleRange
@@ -58,8 +58,8 @@ final class XixSnowView: UIView
             return cell
         }
         layer.emitterCells = [
-            makeCell(birthRate: 9, velocity: 34, scale: 0.10, scaleRange: 0.04, alpha: 0.70),
-            makeCell(birthRate: 6, velocity: 48, scale: 0.18, scaleRange: 0.06, alpha: 0.92),
+            makeCell(birthRate: 9, velocity: 20, scale: 0.10, scaleRange: 0.04, alpha: 0.70),
+            makeCell(birthRate: 6, velocity: 30, scale: 0.18, scaleRange: 0.06, alpha: 0.92),
         ]
         self.layer.addSublayer(layer)
         emitter = layer
