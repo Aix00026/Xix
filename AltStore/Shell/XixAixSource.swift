@@ -116,6 +116,12 @@ protocol XixSourceAdding
 {
     func addSource(url: URL, name: String) async throws
     static func syncFailureText(_ error: Error) -> String
+    func removeSource(url: URL) async throws
+}
+
+struct XixSourceAdder: XixSourceAdding
+{
+    static func syncFailureText(_ error: Error) -> String
     {
         let ns = error as NSError
         var text = "专属源同步失败（\(ns.domain) \(ns.code)）：\(error.localizedDescription)"
@@ -126,11 +132,6 @@ protocol XixSourceAdding
         return text
     }
 
-    func removeSource(url: URL) async throws
-}
-
-struct XixSourceAdder: XixSourceAdding
-{
     func addSource(url: URL, name: String) async throws
     {
         let context = DatabaseManager.shared.persistentContainer.newBackgroundContext()
