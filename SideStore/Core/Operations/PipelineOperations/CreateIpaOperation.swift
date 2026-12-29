@@ -21,7 +21,8 @@ final class CreateIpaOperation: BasePipelineOperation<InstallAppOperationContext
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         self.setProgress(10)
 
-        guard UserDefaults.standard.preferResignedIPA || UserDefaults.standard.isExportResignedAppEnabled else {
+        // Xix 付费证书走 HTTPS OTA，必须打包 IPA 上传云端
+        guard UserDefaults.standard.preferResignedIPA || UserDefaults.standard.isExportResignedAppEnabled || self.context.isXixPaidSigning else {
             debugLog("[CreateIpaOperation] Skipping: preferResignedIPA and isExportResignedAppEnabled are disabled")
             self.setProgress(100)
             return nil

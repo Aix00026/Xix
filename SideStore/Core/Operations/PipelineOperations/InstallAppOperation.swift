@@ -183,8 +183,11 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
             self.handleSelfReinstallation(for: installedApp)
         }
         
-        // Phase 2: App installation（付费/ID 签名统一配对 AFC 安装）
-        if UserDefaults.standard.preferResignedIPA {
+        // Phase 2: App installation
+        // Xix 付费证书绝不配对：HTTPS OTA 云端安装；Apple ID 签名走配对 AFC。
+        if self.context.isXixPaidSigning {
+            try await installViaHTTPSOTA(resignedAppBundle: resignedAppBundle)
+        } else if UserDefaults.standard.preferResignedIPA {
             try await installIPA(bundleID)
         } else {
             try await installAppBundle(bundleID, appName: resignedAppBundle.fileURL.lastPathComponent)
@@ -203,6 +206,56 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         return installedApp
     }
     
+    /// Xix 付费证书 HTTPS OTA：签名后 IPA 上传 Supabase 私有桶（签名地址），
+    /// 再打开 itms-services manifest，系统弹安装确认并 HTTPS 下载。
+    /// 全程不配对、不走回环。云端上限 50MB，超限明确报错。
+    private func installViaHTTPSOTA(resignedAppBundle: ALTApplication) async throws {
+        guard let ipaURL = self.context.ipaURL,
+              FileManager.default.fileExists(atPath: ipaURL.path) else {
+            throw OperationError.invalidParameters("签名包没生成，重新签名再试")
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        if size > 50 * 1024 * 1024 {
+            throw OperationError.invalidParameters("应用超过 50MB，云端安装传不了（当前 \(size / 1024 / 1024)MB）")
+        }
+        let version = resignedAppBundle.infoPlist["CFBundleShortVersionString"] as? String ?? "1.0"
+        let signURL = URL(string: "https://rbenfaykuxukjcojbves.supabase.co/functions/v1/aix-bind?action=ota-sign")!
+        var signRequest = URLRequest(url: signURL)
+        signRequest.httpMethod = "POST"
+        signRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        signRequest.httpBody = try JSONSerialization.data(withJSONObject: [
+            "bundle_id": resignedAppBundle.bundleIdentifier,
+            "app_name": resignedAppBundle.name,
+            "version": version,
+            "file_size": size,
+        ])
+        let (signData, signResponse) = try await URLSession.shared.data(for: signRequest)
+        let signJSON = (try? JSONSerialization.jsonObject(with: signData)) as? [String: Any]
+        guard (signResponse as? HTTPURLResponse)?.statusCode == 200,
+              let uploadURLString = signJSON?["upload_url"] as? String,
+              let uploadURL = URL(string: uploadURLString),
+              let manifestURLString = signJSON?["manifest_url"] as? String else {
+            let message = signJSON?["message"] as? String ?? "云端安装还没开通或暂时不可用，稍后再试"
+            throw OperationError.invalidParameters(message)
+        }
+        self.setProgress(50)
+        var uploadRequest = URLRequest(url: uploadURL)
+        uploadRequest.httpMethod = "PUT"
+        uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (_, uploadResponse) = try await URLSession.shared.upload(for: uploadRequest, fromFile: ipaURL)
+        guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+            throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
+        }
+        self.setProgress(80)
+        guard let encodedManifest = manifestURLString.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let itmsURL = URL(string: "itms-services://?action=download-manifest&url=\(encodedManifest)") else {
+            throw OperationError.invalidParameters("安装链接生成失败，重新签名再试")
+        }
+        let opened = await MainActor.run { UIApplication.shared.open(itmsURL) }
+        // open 返回值在新系统上不可靠，不据此报错；系统会弹安装确认
+        debugLog("[InstallAppOperation] HTTPS OTA manifest opened: \(opened)")
+    }
+
     private static func isDifferentSideStoreContainer(_ installedApp: InstalledApp, _ resignedAppBundle: ALTApplication) -> Bool {
         return ((installedApp.bundleIdentifier == StoreApp.altstoreAppID) || resignedAppBundle.isAltStoreApp) &&
                 (resignedAppBundle.bundleIdentifier != installedApp.resignedBundleIdentifier)

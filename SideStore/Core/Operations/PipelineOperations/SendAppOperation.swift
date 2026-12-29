@@ -27,7 +27,12 @@ final class SendAppOperation: BasePipelineOperation<InstallAppOperationContext, 
             throw OperationError.invalidParameters("SendAppOperation.main: self.resignedAppBundle is nil")
         }
 
-        // Xix 付费证书同样走配对 AFC 写入（本地 OTA 因 HTTPS 要求必失败）。
+        // Xix 付费证书绝不配对：跳过 AFC 写入，InstallAppOperation
+        // 把签名后 IPA 上传云端私有桶，itms-services HTTPS OTA 安装。
+        if self.context.isXixPaidSigning {
+            self.setProgress(100)
+            return resignedAppBundle
+        }
 
         let bundleIdentifier = self.context.targetBundleIdentifier
         let appURL = resignedAppBundle.fileURL

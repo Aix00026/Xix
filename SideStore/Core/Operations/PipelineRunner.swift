@@ -144,11 +144,14 @@ final class PipelineRunner: Sendable
         }
         
         /* Minimuxer Readiness Check */
-        // Xix: 付费证书和 Apple ID 签名都走配对 AFC 安装。
-        // iOS OTA 要求 HTTPS，本地 HTTP 必被系统拒绝（无法连接 127.0.0.1），
-        // 不能再走本地 OTA；Feather 等签名工具同样靠配对隧道安装。
+        // Xix: 付费证书绝不配对——签名后 IPA 上传云端私有桶，
+        // itms-services HTTPS OTA 安装（本地 HTTP 必被系统拒绝）。
+        // 全部操作都走付费证书时跳过配对检查；Apple ID 签名仍走配对。
+        let allPaidOTA = operations.allSatisfy { Self.isPaidOTAOperation($0) }
         do {
-            try await ensureMinimuxerReady()
+            if !allPaidOTA {
+                try await ensureMinimuxerReady()
+            }
         } catch let opError as OperationError {
             group.error = opError
             for operation in operations {
@@ -236,6 +239,23 @@ final class PipelineRunner: Sendable
         return group
     }
     
+    /// 本次操作是否走付费证书 HTTPS OTA（与 performPipeline 注入
+    /// override 描述文件的判定保持一致）。激活/删除/备份等仍需配对。
+    static func isPaidOTAOperation(_ operation: AppOperation) -> Bool {
+        guard let readyProfile = XixPaidSigning.selectedReadyProfile() else { return false }
+        switch operation {
+        case .install(_, let customID), .reinstall(_, let customID), .update(_, let customID):
+            let target = customID ?? operation.bundleIdentifier
+            if XixPaidSigning.profile(readyProfile, matches: target) { return true }
+            // 固定 ID 描述文件自动改包名（performPipeline 同逻辑）
+            return !readyProfile.bundleIdentifier.contains("*")
+        case .refresh, .resign:
+            return XixPaidSigning.profile(readyProfile, matches: operation.bundleIdentifier)
+        default:
+            return false
+        }
+    }
+
     func performOperation(for operation: AppOperation, handler: PipelineExecutionHandler, group: RefreshGroup, operationsCount: Int = 1) async throws {
         debugLog("[AppManager] performOperation: Starting execution for app: \(operation.bundleIdentifier)")
         defer {
