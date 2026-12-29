@@ -50,27 +50,23 @@ struct WirelessPairView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    // Five steps, numbered and centered as one block.
-                    VStack(alignment: .leading, spacing: 10) {
+                    // Five steps, numbered, centered, no box and no badges:
+                    // the words float on the snowy night background.
+                    VStack(alignment: .center, spacing: 9) {
                         ForEach(Array([
-                            "打开开发者模式",
-                            "点「开始配对」",
-                            "去设置点「与 Xix 配对」",
-                            "输入配对码",
-                            "配对完成"
+                            "设置",
+                            "隐私与安全性",
+                            "开发者模式",
+                            "找到 Xix",
+                            "输入锁屏密码"
                         ].enumerated()), id: \.offset) { index, step in
-                            HStack(spacing: 10) {
-                                Text("\(index + 1)")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .frame(width: 24, height: 24)
-                                    .background(Circle().fill(Color.accentColor))
-                                Text(step)
-                                    .font(.subheadline.weight(.medium))
-                            }
+                            Text("\(index + 1). \(step)")
+                                .font(.body.weight(.semibold))
+                                .multilineTextAlignment(.center)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 6)
 
                     HStack(spacing: 10) {
                         #if !os(tvOS)
@@ -83,12 +79,10 @@ struct WirelessPairView: View {
                                 Image(systemName: "gearshape.fill")
                                 Text("打开设置")
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 16)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundColor(.accentColor)
+                            .padding(.horizontal, 10)
                             .frame(height: 40)
-                            .background(Color.accentColor)
-                            .clipShape(Capsule())
                         }
                         #endif
 
@@ -101,23 +95,15 @@ struct WirelessPairView: View {
                                 Text("已打开，继续")
                                 Image(systemName: "arrow.right")
                             }
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.bold))
                             .foregroundColor(.primary)
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, 10)
                             .frame(height: 40)
-                            .background(Color.primary.opacity(0.08))
-                            .clipShape(Capsule())
                         }
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, alignment: .center)
-                #if !os(tvOS)
-                .background(RoundedRectangle(cornerRadius: 20).fill(Color.shellCard))
-                #else
-                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.1)))
-                #endif
-                .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -200,35 +186,118 @@ struct WirelessPairView: View {
                     .animation(.linear(duration: 9).repeatForever(autoreverses: false), value: rotating)
                     .opacity(viewModel.isAdvertising ? 1.0 : 0.45)
 
-                    // Central glass orb
+                    // Xix crystal ball: one refined circle holding a tiny
+                    // snowy night — moon, pines, a lit house and snow —
+                    // under glass. No box anywhere on this page.
                     ZStack {
+                        // Night sky inside the ball
                         Circle()
                             .fill(
                                 LinearGradient(
-                                    gradient: Gradient(colors: [orbColor.opacity(0.75), orbColor, orbColor.opacity(0.85)]),
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
+                                    gradient: Gradient(colors: [Color(red: 0.05, green: 0.10, blue: 0.28), orbColor.opacity(0.85), Color(red: 0.02, green: 0.05, blue: 0.16)]),
+                                    startPoint: .top,
+                                    endPoint: .bottom
                                 )
                             )
+                        // Moon
+                        Circle()
+                            .fill(Color(red: 1.0, green: 0.93, blue: 0.72))
+                            .frame(width: 17, height: 17)
+                            .shadow(color: Color.yellow.opacity(0.65), radius: 7)
+                            .offset(x: 27, y: -31)
+                        // Pine silhouettes
+                        ForEach(0..<5, id: \.self) { index in
+                            Image(systemName: "tree.fill")
+                                .font(.system(size: [30.0, 40.0, 26.0, 36.0, 24.0][index]))
+                                .foregroundColor(Color(red: 0.04, green: 0.16, blue: 0.14).opacity(0.92))
+                                .offset(x: [-38.0, -20.0, 2.0, 24.0, 40.0][index], y: [16.0, 10.0, 18.0, 12.0, 18.0][index])
+                        }
+                        // Lit house
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Color(red: 0.30, green: 0.18, blue: 0.10))
+                                .frame(width: 24, height: 17)
+                            Image(systemName: "triangle.fill")
+                                .font(.system(size: 20))
+                                .foregroundColor(Color.white.opacity(0.92))
+                                .offset(y: -13)
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(Color(red: 1.0, green: 0.78, blue: 0.32))
+                                .frame(width: 7, height: 8)
+                                .shadow(color: Color.orange.opacity(0.9), radius: 5)
+                        }
+                        .offset(x: -6, y: 24)
+                        // Snow ground
+                        Ellipse()
+                            .fill(Color.white.opacity(0.96))
+                            .frame(width: 118, height: 42)
+                            .offset(y: 52)
+                        // Falling snow inside the ball
+                        ForEach(0..<14, id: \.self) { index in
+                            Circle()
+                                .fill(Color.white.opacity(0.85))
+                                .frame(width: index % 3 == 0 ? 3.4 : 2.2, height: index % 3 == 0 ? 3.4 : 2.2)
+                                .offset(
+                                    x: [-42.0, -30.0, -18.0, -7.0, 5.0, 16.0, 29.0, 41.0, -36.0, -12.0, 10.0, 34.0, -24.0, 22.0][index],
+                                    y: [-34.0, -12.0, -40.0, -22.0, -36.0, -16.0, -42.0, -20.0, 2.0, 6.0, -2.0, 4.0, -28.0, -30.0][index]
+                                )
+                        }
+                        // Glass: top-left sheen + fine double rim
                         Circle()
                             .fill(
                                 RadialGradient(
-                                    colors: [Color.white.opacity(0.45), Color.clear],
-                                    center: UnitPoint(x: 0.32, y: 0.24),
+                                    colors: [Color.white.opacity(0.50), Color.clear],
+                                    center: UnitPoint(x: 0.30, y: 0.20),
                                     startRadius: 2,
-                                    endRadius: 62
+                                    endRadius: 66
                                 )
                             )
                         Ellipse()
-                            .fill(Color.white.opacity(0.28))
-                            .frame(width: 44, height: 22)
-                            .blur(radius: 7)
-                            .offset(x: -16, y: -30)
+                            .fill(Color.white.opacity(0.34))
+                            .frame(width: 42, height: 19)
+                            .blur(radius: 6)
+                            .rotationEffect(.degrees(-24))
+                            .offset(x: -20, y: -34)
+                        Circle()
+                            .stroke(Color.white.opacity(0.55), lineWidth: 1.2)
+                        Circle()
+                            .stroke(orbColor.opacity(0.45), lineWidth: 3)
+                            .padding(2.5)
                     }
-                    .frame(width: 96, height: 96)
+                    .frame(width: 118, height: 118)
+                    .clipShape(Circle())
                     .scaleEffect(breathing && viewModel.isAdvertising ? 1.07 : 1.0)
                     .shadow(color: orbColor.opacity(viewModel.isAdvertising ? 0.55 : 0.30), radius: 18, y: 6)
                     .animation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true), value: breathing)
+
+                    // Santa hat tipped on the ball, Xix-style
+                    ZStack {
+                        Ellipse()
+                            .fill(Color.white)
+                            .frame(width: 46, height: 13)
+                        Image(systemName: "triangle.fill")
+                            .font(.system(size: 34))
+                            .foregroundColor(Color(red: 0.85, green: 0.12, blue: 0.16))
+                            .rotationEffect(.degrees(24))
+                            .offset(x: 8, y: -15)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 12, height: 12)
+                            .offset(x: 24, y: -27)
+                    }
+                    .offset(x: 30, y: -58)
+                    .shadow(color: Color.black.opacity(0.25), radius: 4, y: 2)
+
+                    // Crystal-ball base the circle rests on
+                    VStack(spacing: 0) {
+                        Capsule()
+                            .fill(LinearGradient(gradient: Gradient(colors: [Color(red: 0.45, green: 0.32, blue: 0.16), Color(red: 0.72, green: 0.54, blue: 0.26), Color(red: 0.40, green: 0.28, blue: 0.13)]), startPoint: .leading, endPoint: .trailing))
+                            .frame(width: 74, height: 11)
+                        Capsule()
+                            .fill(Color(red: 0.30, green: 0.21, blue: 0.10))
+                            .frame(width: 92, height: 8)
+                    }
+                    .offset(y: 66)
 
                     Group {
                         if stage == .paired && !viewModel.isAdvertising {
@@ -242,7 +311,7 @@ struct WirelessPairView: View {
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
-                    .font(.system(size: 36, weight: .semibold))
+                    .font(.system(size: 27, weight: .semibold))
                     .foregroundColor(.white)
                     .shadow(color: Color.black.opacity(0.18), radius: 3, y: 1)
                 }
@@ -321,7 +390,17 @@ struct WirelessPairView: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
         }
-        .navigationTitle("Wireless Pairing")
+        .background(
+            LinearGradient(
+                gradient: Gradient(colors: [Color(red: 0.03, green: 0.07, blue: 0.20), Color(red: 0.01, green: 0.02, blue: 0.07), Color.black]),
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        )
+        .overlay(snowfall.allowsHitTesting(false))
+        .navigationTitle("无线配对")
+        .preferredColorScheme(.dark)
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -428,6 +507,27 @@ struct WirelessPairView: View {
         }
     }
     
+    /// Snow drifting down the whole page, behind the words.
+    private var snowfall: some View {
+        GeometryReader { geo in
+            ForEach(0..<42, id: \.self) { index in
+                let seed = Double((index * 37) % 100) / 100.0
+                let seedY = Double((index * 53) % 100) / 100.0
+                Circle()
+                    .fill(Color.white.opacity(0.28 + seed * 0.5))
+                    .frame(width: 2 + seed * 3.5, height: 2 + seed * 3.5)
+                    .position(
+                        x: seed * geo.size.width + (breathing ? 14 : -14),
+                        y: seedY * geo.size.height + (breathing ? 46 : -46)
+                    )
+                    .animation(
+                        .linear(duration: 7 + seed * 6).repeatForever(autoreverses: true),
+                        value: breathing
+                    )
+            }
+        }
+    }
+
     private var orbColor: Color {
         if stage == .paired && !viewModel.isAdvertising {
             return .green
@@ -484,15 +584,8 @@ struct WirelessPairPinDialog: View {
                                 .foregroundColor(.secondary)
                         }
                         Text(String(chars[index]))
-                            .font(.system(size: 30, weight: .bold, design: .monospaced))
-                            .frame(width: 40, height: 54)
-                            #if !os(tvOS)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.shellCard))
-                            #else
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.1)))
-                            #endif
-                            .shadow(color: Color.black.opacity(0.1), radius: 4, x: 0, y: 2)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor.opacity(0.4), lineWidth: 1.5))
+                            .font(.system(size: 38, weight: .bold, design: .monospaced))
+                            .frame(width: 34, height: 54)
                     }
                 }
                 .padding(.vertical, 8)
