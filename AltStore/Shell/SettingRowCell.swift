@@ -55,7 +55,7 @@ final class SettingRowCell: ShellCardCell
 
     private lazy var toggleSwitch: UISwitch = {
         let toggle = UISwitch()
-        toggle.onTintColor = ShellTheme.accentColor
+        // 系统 UISwitch 默认样式：黑色主题下主题色为黑，染色后深色模式看不见。
         toggle.addTarget(self, action: #selector(toggleChanged(_:)), for: .valueChanged)
         toggle.translatesAutoresizingMaskIntoConstraints = false
         return toggle
@@ -149,7 +149,6 @@ final class SettingRowCell: ShellCardCell
         chevronImageView.isHidden = true
         toggleSwitch.isHidden = false
         toggleSwitch.isOn = isOn
-        toggleSwitch.onTintColor = ShellTheme.accentColor
         self.onToggleChanged = onToggleChanged
         selectionStyle = .none
     }
