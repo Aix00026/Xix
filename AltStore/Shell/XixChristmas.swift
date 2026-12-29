@@ -183,12 +183,12 @@ final class XixChristmasHeaderView: UIView
         }
     }
 
-    /// 参考图：顶部中右横向松枝花环，红浆果 + 垂下的暖黄小灯
+    /// 参考图：顶部居中横向松枝花环（再上移约 2 毫米），红浆果 + 垂下的暖黄小灯
     private func drawGarland(_ c: CGContext, in rect: CGRect)
     {
-        let y: CGFloat = 8
-        let x0 = rect.width * 0.42
-        let x1 = rect.width * 0.86
+        let y: CGFloat = 1
+        let x0 = rect.width * 0.28
+        let x1 = rect.width * 0.72
         // 松枝主干（双层弧线）
         for (dy, w, alpha) in [(CGFloat(0), CGFloat(7), CGFloat(1)), (5, 5, 0.85)] as [(CGFloat, CGFloat, CGFloat)]
         {
@@ -218,12 +218,12 @@ final class XixChristmasHeaderView: UIView
         c.strokePath()
         // 积雪
         UIColor.white.withAlphaComponent(0.9).setFill()
-        for fx: CGFloat in [0.47, 0.60, 0.73, 0.83]
+        for fx: CGFloat in [0.33, 0.46, 0.59, 0.69]
         {
             UIBezierPath(ovalIn: CGRect(x: rect.width * fx - 7, y: y - 4, width: 14, height: 5)).fill()
         }
         // 红浆果簇
-        for fx: CGFloat in [0.55, 0.58, 0.70, 0.73]
+        for fx: CGFloat in [0.41, 0.44, 0.56, 0.59]
         {
             UIColor(red: 0.85, green: 0.15, blue: 0.20, alpha: 1).setFill()
             let bx = rect.width * fx
@@ -233,7 +233,7 @@ final class XixChristmasHeaderView: UIView
             }
         }
         // 垂下的暖黄小灯
-        for fx: CGFloat in [0.50, 0.63, 0.78]
+        for fx: CGFloat in [0.36, 0.49, 0.64]
         {
             let lx = rect.width * fx
             c.setStrokeColor(UIColor(red: 0.85, green: 0.65, blue: 0.25, alpha: 1).cgColor)
