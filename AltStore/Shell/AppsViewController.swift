@@ -2419,16 +2419,21 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         sheet.view.addSubview(stack)
+        let backButton = makeSubSheetBackButton()
+        sheet.view.addSubview(backButton)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.topAnchor, constant: 20),
             stack.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor, constant: -20),
             // 键盘弹起时按钮不被挡住
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: sheet.view.keyboardLayoutGuide.topAnchor, constant: -16),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: backButton.topAnchor, constant: -14),
+            backButton.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor, constant: 20),
+            backButton.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor, constant: -20),
+            backButton.bottomAnchor.constraint(equalTo: sheet.view.keyboardLayoutGuide.topAnchor, constant: -16),
         ])
         if #available(iOS 16.0, *)
         {
-            let detent = UISheetPresentationController.Detent.custom(identifier: .init("xixEditSheet")) { _ in 360 }
+            let detent = UISheetPresentationController.Detent.custom(identifier: .init("xixEditSheet")) { _ in 430 }
             presentXixGlassSheet(sheet, detents: [detent, .medium()])
         }
         else
@@ -2484,32 +2489,30 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         }
     }
 
-    /// 子半屏顶部：左上返回按钮 + 标题，点返回回签名半屏。
+    /// 子半屏顶部：只有标题，返回放到页面底部大按钮。
     private func makeSubSheetHeader(title: String) -> UIView
     {
-        let back = UIButton(type: .system)
-        var configuration = UIButton.Configuration.filled()
-        configuration.image = UIImage(systemName: "chevron.left")
-        configuration.baseBackgroundColor = ShellTheme.card
-        configuration.baseForegroundColor = ShellTheme.primaryText
-        configuration.cornerStyle = .capsule
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
-        back.configuration = configuration
-        back.setTitle("返回", for: .normal)
-        back.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
-        back.addTarget(self, action: #selector(backFromSubSheet), for: .touchUpInside)
-        back.setContentHuggingPriority(.required, for: .horizontal)
-
         let titleLabel = UILabel()
         titleLabel.text = title
         titleLabel.font = .systemFont(ofSize: 20, weight: .bold)
         titleLabel.textColor = ShellTheme.primaryText
+        return titleLabel
+    }
 
-        let header = UIStackView(arrangedSubviews: [back, titleLabel])
-        header.axis = .horizontal
-        header.spacing = 12
-        header.alignment = .center
-        return header
+    /// 子半屏底部大「返回」按钮：和签名页底部「签名并安装」同款
+    /// （蓝色大按钮、高 52、圆角 14），点返回回签名半屏。
+    private func makeSubSheetBackButton() -> UIButton
+    {
+        let back = UIButton(type: .system)
+        back.setTitle("返回", for: .normal)
+        back.backgroundColor = .systemBlue
+        back.setTitleColor(.white, for: .normal)
+        back.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        back.layer.cornerRadius = 14
+        back.translatesAutoresizingMaskIntoConstraints = false
+        back.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        back.addTarget(self, action: #selector(backFromSubSheet), for: .touchUpInside)
+        return back
     }
 
     @objc private func backFromSubSheet()
@@ -2531,11 +2534,16 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         sheet.view.addSubview(scroll)
+        let backButton = makeSubSheetBackButton()
+        sheet.view.addSubview(backButton)
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: backButton.topAnchor, constant: -12),
+            backButton.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor, constant: 20),
+            backButton.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor, constant: -20),
+            backButton.bottomAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
             stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
