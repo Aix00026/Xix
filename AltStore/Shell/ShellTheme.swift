@@ -247,6 +247,18 @@ enum ShellTheme
             .withRenderingMode(.alwaysOriginal)
     }
 
+    /// 系统原生右上按钮：不用 customView 自绘底，iOS 26 自动给
+    /// 液态玻璃圆/胶囊（和证书页工具栏一样），图标黑色跟随深浅色。
+    static func systemBarButton(symbol: String, accessibilityLabel: String,
+                                action: @escaping () -> Void) -> UIBarButtonItem
+    {
+        let item = UIBarButtonItem(image: UIImage(systemName: symbol),
+                                   primaryAction: UIAction { _ in action() })
+        item.tintColor = .label
+        item.accessibilityLabel = accessibilityLabel
+        return item
+    }
+
     /// 右上按钮统一关掉系统共享玻璃底，默认状态不被系统自动变深/变白。
     static func barButtonItem(customView: UIView) -> UIBarButtonItem
     {

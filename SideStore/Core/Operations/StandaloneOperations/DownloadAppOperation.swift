@@ -438,6 +438,9 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
         var chunkCount = 1
         var chunkSizes: [Int64] = []
         var chunkWritten: [Int64] = []
+        var chunkBase: [Int64] = []      // 本次任务开始前分片已有字节（续传）
+        var maxWritten: Int64 = 0        // 进度只进不退（回退镜像不归零）
+        var retries = 0
         var remaining = 0
         var tasks: [URLSessionDownloadTask] = []
         var progress: Progress?
@@ -464,6 +467,20 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
     static func isPaused(bundleID: String) -> Bool
     {
         UserDefaults.standard.bool(forKey: "xix.dl.paused.\(bundleID)")
+    }
+
+    /// 已下/总量（下载中心与源列表读，进度不归零的依据）。
+    static func bytes(bundleID: String) -> (written: Int64, total: Int64)
+    {
+        let d = UserDefaults.standard
+        return (Int64(d.double(forKey: "xix.dl.written.\(bundleID)")),
+                Int64(d.double(forKey: "xix.dl.total.\(bundleID)")))
+    }
+
+    static func isActive(bundleID: String) -> Bool
+    {
+        shared.lock.lock(); defer { shared.lock.unlock() }
+        return shared.jobs[bundleID] != nil
     }
 
     func pause(bundleID: String)
@@ -553,7 +570,9 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
             probedRanges = single.ranges
         }
 
-        let key = "\(bundleID)-\(abs(url.absoluteString.hashValue))"
+        var fnv: UInt64 = 1469598103934665603
+        for byte in url.absoluteString.utf8 { fnv = (fnv ^ UInt64(byte)) &* 1099511628211 }
+        let key = "\(bundleID)-\(String(fnv, radix: 16))"
         return try await withCheckedThrowingContinuation { continuation in
             let job = Job(bundleID: bundleID, key: key, candidates: ordered)
             job.totalSize = probedSize
@@ -583,10 +602,11 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
         }
         let url = job.candidates[job.candidateIndex]
         let dir = directory(for: job)
-        let useChunks = ranges && job.totalSize > 8 * 1024 * 1024
+        let useChunks = ranges && job.totalSize > 32 * 1024 * 1024
         job.chunkCount = useChunks ? 4 : 1
         job.chunkSizes = []
         job.chunkWritten = []
+        job.chunkBase = []
         job.tasks = []
         job.remaining = 0
 
@@ -601,13 +621,17 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
             if useChunks, existing == expected, expected > 0
             {
                 job.chunkWritten.append(expected)
+                job.chunkBase.append(expected)
                 continue
             }
-            job.chunkWritten.append(0)
+            // 分片半成品接着下：Range 从已有字节续，不整片重来。
+            let base = (useChunks && existing > 0 && existing < expected) ? existing : 0
+            job.chunkWritten.append(base)
+            job.chunkBase.append(base)
             job.remaining += 1
 
             var request = URLRequest(url: url)
-            if useChunks { request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range") }
+            if useChunks { request.setValue("bytes=\(start + base)-\(end)", forHTTPHeaderField: "Range") }
             let task: URLSessionDownloadTask
             if !useChunks, let resumeData = try? Data(contentsOf: dir.appendingPathComponent("resume.data")), !resumeData.isEmpty
             {
@@ -687,8 +711,11 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
         else { return }
         lock.lock()
         guard let job = jobs[bundleID], index < job.chunkWritten.count else { lock.unlock(); return }
-        job.chunkWritten[index] = totalBytesWritten
-        let written = job.chunkWritten.reduce(0, +)
+        let base = index < job.chunkBase.count ? job.chunkBase[index] : 0
+        job.chunkWritten[index] = max(job.chunkWritten[index], base + totalBytesWritten)
+        let rawWritten = job.chunkWritten.reduce(0, +)
+        job.maxWritten = max(job.maxWritten, rawWritten)
+        let written = job.maxWritten
         let total = job.totalSize > 0 ? job.totalSize : totalBytesExpectedToWrite
         let now = CFAbsoluteTimeGetCurrent()
         let elapsed = now - job.lastTime
@@ -702,7 +729,10 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
         }
         if total > 0
         {
-            job.progress?.completedUnitCount = Int64(Double(written) / Double(total) * 75.0)
+            job.progress?.completedUnitCount = max(job.progress?.completedUnitCount ?? 0,
+                Int64(Double(min(written, total)) / Double(total) * 75.0))
+            UserDefaults.standard.set(Double(min(written, total)), forKey: "xix.dl.written.\(bundleID)")
+            UserDefaults.standard.set(Double(total), forKey: "xix.dl.total.\(bundleID)")
         }
         lock.unlock()
     }
@@ -730,10 +760,22 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
             return
         }
         let partURL = directory(for: job).appendingPathComponent("part\(index)")
-        try? FileManager.default.removeItem(at: partURL)
         do
         {
-            try FileManager.default.moveItem(at: location, to: partURL)
+            let base = index < job.chunkBase.count ? job.chunkBase[index] : 0
+            if base > 0, FileManager.default.fileExists(atPath: partURL.path)
+            {
+                // 续传分片：新数据追加到已有半成品后面。
+                let handle = try FileHandle(forWritingTo: partURL)
+                try handle.seekToEnd()
+                handle.write(try Data(contentsOf: location))
+                try handle.close()
+            }
+            else
+            {
+                try? FileManager.default.removeItem(at: partURL)
+                try FileManager.default.moveItem(at: location, to: partURL)
+            }
         }
         catch
         {
@@ -770,6 +812,11 @@ final class XixFastDownloader: NSObject, URLSessionDownloadDelegate, @unchecked 
             if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
             {
                 try? resumeData.write(to: directory(for: job).appendingPathComponent("resume.data"))
+            }
+            // 其它分片还在跑时不结束；全取消了才回调，避免任务挂死。
+            if job.tasks.allSatisfy({ $0.state == .completed || $0.state == .canceling })
+            {
+                finish(job, with: .failure(URLError(.cancelled)))
             }
             return
         }

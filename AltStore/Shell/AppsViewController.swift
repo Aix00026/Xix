@@ -143,7 +143,8 @@ final class AppsViewController: UIViewController
         navigationItem.title = nil
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
-        navigationItem.rightBarButtonItem = ShellTheme.barButtonItem(customView: addButton)
+        navigationItem.rightBarButtonItem = ShellTheme.systemBarButton(
+            symbol: "plus", accessibilityLabel: "添加应用") { [weak self] in self?.addButtonTapped() }
 
         let christmasHeader = XixChristmasHeaderView()
         christmasHeader.translatesAutoresizingMaskIntoConstraints = false

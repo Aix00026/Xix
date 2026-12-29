@@ -70,7 +70,10 @@ final class SourcesViewController: UICollectionViewController
         navigationItem.leftBarButtonItems = nil
 
         #if os(iOS)
-        navigationItem.rightBarButtonItem = ShellTheme.barButtonItem(customView: makeCapsuleBarView())
+        navigationItem.rightBarButtonItems = [
+            ShellTheme.systemBarButton(symbol: "plus", accessibilityLabel: "添加软件源") { [weak self] in self?.addSourceTapped() },
+            ShellTheme.systemBarButton(symbol: "arrow.down.circle", accessibilityLabel: "下载中心") { [weak self] in self?.openDownloadCenter() },
+        ]
         #endif
 
         let layout = self.makeLayout()
@@ -1151,10 +1154,8 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
 
         // 右上：刷新 + 钥匙（数组首项最靠右，所以钥匙放前面）。
         navigationItem.rightBarButtonItems = [
-            ShellTheme.barButtonItem(customView: ShellTheme.makeDarkCircleBarButton(
-                symbol: "key.fill", accessibilityLabel: "激活") { [weak self] in self?.openActivation() }),
-            ShellTheme.barButtonItem(customView: ShellTheme.makeDarkCircleBarButton(
-                symbol: "arrow.clockwise", accessibilityLabel: "刷新") { [weak self] in self?.refreshTapped() }),
+            ShellTheme.systemBarButton(symbol: "key.fill", accessibilityLabel: "激活") { [weak self] in self?.openActivation() },
+            ShellTheme.systemBarButton(symbol: "arrow.clockwise", accessibilityLabel: "刷新") { [weak self] in self?.refreshTapped() },
         ]
 
         searchController.searchResultsUpdater = self
@@ -1221,12 +1222,28 @@ final class XixAixPreviewViewController: UIViewController, UITableViewDataSource
         loadPreview()
     }
 
+    private var downloadTimer: Timer?
+
     override func viewWillAppear(_ animated: Bool)
     {
         super.viewWillAppear(animated)
         refreshInfoCard()
         refreshInstalledIDs()
         tableView.reloadData()
+        downloadTimer?.invalidate()
+        downloadTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self,
+                  XixDownloadRecordStore.records().contains(where: { $0.state == .downloading })
+            else { return }
+            self.tableView.reloadData()
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool)
+    {
+        super.viewWillDisappear(animated)
+        downloadTimer?.invalidate()
+        downloadTimer = nil
     }
 
     override func viewDidLayoutSubviews()
@@ -1636,12 +1653,19 @@ extension XixAixPreviewViewController
         let cell = tableView.dequeueReusableCell(withIdentifier: "XixAixAppCell", for: indexPath) as! XixAixAppCell
         let item = filtered[indexPath.row]
         let bundleID = item.app.bundleIdentifier ?? ""
-        let progress = bundleID.isEmpty ? nil
-            : AppManager.shared.installationProgress(forBundleID: bundleID)
         let state: XixAixAppCell.State
-        if let progress, !progress.isCancelled, progress.fractionCompleted < 1.0
+        if XixDownloadRecordStore.downloadedRecord(bundleIdentifier: bundleID) != nil
         {
-            state = .installing(progress.fractionCompleted)
+            state = .downloaded
+        }
+        else if let record = XixDownloadRecordStore.record(bundleIdentifier: bundleID),
+                record.state == .downloading
+        {
+            let bytes = XixFastDownloader.bytes(bundleID: bundleID)
+            let total = bytes.total > 0 ? bytes.total : (record.sizeBytes ?? item.app.latestVersion?.size ?? 0)
+            let fraction = total > 0 ? min(1, Double(bytes.written) / Double(total)) : 0
+            state = .downloading(fraction: fraction, written: bytes.written, total: total,
+                                 paused: XixFastDownloader.isPaused(bundleID: bundleID))
         }
         else if installedBundleIDs.contains(bundleID)
         {
@@ -1697,14 +1721,42 @@ extension XixAixPreviewViewController
             showMessage(title: "无法获取", message: "这个应用缺少包名信息，暂时无法下载。")
             return
         }
-        if AppManager.shared.installationProgress(forBundleID: bundleID) != nil
+        // 已下载：点「导入」进待安装列表（照参考流程，下载与导入分开）。
+        if XixDownloadRecordStore.downloadedRecord(bundleIdentifier: bundleID) != nil
         {
-            showMessage(title: "正在下载", message: "「\(item.app.name)」已经在下载中，去源页右上角下载中心看进度。")
+            Task { @MainActor in
+                do
+                {
+                    try await XixDownloadRecordStore.importDownloaded(bundleIdentifier: bundleID)
+                    XixSourceUI.successHaptic()
+                    ToastView(text: "已导入待安装", detailText: "去「应用」页签名安装。").show(in: self)
+                }
+                catch
+                {
+                    self.showMessage(title: "导入失败", message: error.localizedDescription)
+                }
+                self.tableView.reloadData()
+            }
+            return
+        }
+        // 正在下载：点圆环暂停/继续。
+        if XixFastDownloader.isActive(bundleID: bundleID)
+        {
+            if XixFastDownloader.isPaused(bundleID: bundleID)
+            {
+                XixFastDownloader.shared.resume(bundleID: bundleID)
+            }
+            else
+            {
+                XixFastDownloader.shared.pause(bundleID: bundleID)
+            }
+            tableView.reloadData()
             return
         }
 
         let recordID = XixDownloadRecordStore.start(
-            name: item.app.name, bundleIdentifier: bundleID, iconURL: item.app.iconURL)
+            name: item.app.name, bundleIdentifier: bundleID, iconURL: item.app.iconURL,
+            version: item.app.latestVersion?.version, sizeBytes: item.app.latestVersion?.size)
 
         Task { @MainActor in
             var storeApp = self.findStoreApp(bundleIdentifier: bundleID, name: item.app.name)
@@ -1737,26 +1789,43 @@ extension XixAixPreviewViewController
                 return
             }
 
-            ToastView(text: "正在下载 \(item.app.name)…",
-                      detailText: "进度在源页右上角下载中心里。").show(in: self)
-            AppManager.shared.install(.app(storeApp), presentingViewController: self) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    switch result
-                    {
-                    case .success:
-                        XixDownloadRecordStore.finish(id: recordID, success: true)
-                        XixSourceUI.successHaptic()
-                        self.showMessage(title: "安装完成", message: "「\(item.app.name)」已安装。")
-                    case .failure(let error):
-                        let message = (error as? LocalizedError)?.errorDescription
-                            ?? "下载安装失败，请稍后重试。"
-                        XixDownloadRecordStore.finish(id: recordID, success: false, message: message)
-                        XixSourceUI.errorHaptic()
-                        self.showMessage(title: "安装失败", message: message)
-                    }
-                    self.refreshInstalledIDs()
-                    self.tableView.reloadData()
+            guard let version = storeApp.latestAvailableVersion else
+            {
+                XixDownloadRecordStore.finish(id: recordID, success: false, message: "没有可下载的版本。")
+                self.showMessage(title: "无法下载", message: "这个应用没有可下载的版本。")
+                return
+            }
+            // 只下载保存 IPA，不直接签名安装；下完点「导入」进待安装。
+            let progress = Progress(totalUnitCount: 75)
+            do
+            {
+                let tempURL = try await XixFastDownloader.shared.download(
+                    url: version.downloadURL, bundleID: bundleID, progress: progress)
+                let fileName = "\(recordID).ipa"
+                let destination = XixDownloadRecordStore.downloadsDirectory
+                    .appendingPathComponent(fileName)
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: tempURL, to: destination)
+                let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                    .flatMap { Int64($0) } ?? 0
+                XixDownloadRecordStore.markDownloaded(
+                    id: recordID, fileName: fileName, sizeBytes: size,
+                    version: item.app.latestVersion?.version)
+                XixSourceUI.successHaptic()
+                ToastView(text: "下载完成", detailText: "点「导入」加入待安装。").show(in: self)
+            }
+            catch
+            {
+                if (error as? URLError)?.code == .cancelled
+                {
+                    XixDownloadRecordStore.finish(id: recordID, success: false, message: "已取消下载")
+                }
+                else
+                {
+                    XixDownloadRecordStore.finish(
+                        id: recordID, success: false, message: error.localizedDescription)
+                    XixSourceUI.errorHaptic()
+                    self.showMessage(title: "下载失败", message: error.localizedDescription)
                 }
             }
             self.tableView.reloadData()
@@ -1811,7 +1880,8 @@ private final class XixAixAppCell: UITableViewCell
     {
         case get
         case installed
-        case installing(Double)
+        case downloaded
+        case downloading(fraction: Double, written: Int64, total: Int64, paused: Bool)
     }
 
     var onGet: (() -> Void)?
@@ -1822,6 +1892,7 @@ private final class XixAixAppCell: UITableViewCell
     private let subtitleLabel = UILabel()
     private let metaLabel = UILabel()
     private let getButton = XixSourceUI.blackCapsuleButton(title: "获取")
+    private let ringView = XixProgressRingView()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?)
     {
@@ -1860,6 +1931,10 @@ private final class XixAixAppCell: UITableViewCell
         getButton.translatesAutoresizingMaskIntoConstraints = false
         getButton.addTarget(self, action: #selector(getButtonTapped), for: .touchUpInside)
         cardView.addSubview(getButton)
+        ringView.translatesAutoresizingMaskIntoConstraints = false
+        ringView.isHidden = true
+        ringView.onTap = { [weak self] in self?.onGet?() }
+        cardView.addSubview(ringView)
 
         NSLayoutConstraint.activate([
             cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
@@ -1877,6 +1952,10 @@ private final class XixAixAppCell: UITableViewCell
             getButton.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
             getButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 64),
             getButton.heightAnchor.constraint(equalToConstant: 32),
+            ringView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -18),
+            ringView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            ringView.widthAnchor.constraint(equalToConstant: 30),
+            ringView.heightAnchor.constraint(equalToConstant: 30),
         ])
     }
 
@@ -1895,6 +1974,9 @@ private final class XixAixAppCell: UITableViewCell
         metaLabel.text = item.metaText
         xixSetRemoteIcon(iconView, url: item.app.iconURL, placeholderSymbol: "app.fill")
 
+        ringView.isHidden = true
+        getButton.isHidden = false
+        metaLabel.text = item.metaText
         switch state
         {
         case .get:
@@ -1909,12 +1991,25 @@ private final class XixAixAppCell: UITableViewCell
             getButton.configuration?.title = "已安装"
             getButton.configuration?.baseBackgroundColor = ShellTheme.separator
             getButton.configuration?.baseForegroundColor = ShellTheme.secondaryText
-        case .installing(let fraction):
-            getButton.isEnabled = false
+        case .downloaded:
+            getButton.isEnabled = true
             getButton.alpha = 1
-            getButton.configuration?.title = "\(Int((fraction * 100).rounded()))%"
-            getButton.configuration?.baseBackgroundColor = XixSourceUI.blue
+            getButton.configuration?.title = "导入"
+            getButton.configuration?.baseBackgroundColor = ShellTheme.accentColor
             getButton.configuration?.baseForegroundColor = ShellTheme.onAccentColor
+        case .downloading(let fraction, let written, let total, let paused):
+            getButton.isHidden = true
+            ringView.isHidden = false
+            ringView.setProgress(fraction, paused: paused)
+            if total > 0
+            {
+                metaLabel.text = (paused ? "已暂停 · " : "")
+                    + "\(XixSourceUI.sizeText(max(written, 0)) ?? "0 KB") / \(XixSourceUI.sizeText(total) ?? "")"
+            }
+            else
+            {
+                metaLabel.text = paused ? "已暂停" : "正在下载…"
+            }
         }
     }
 }

@@ -510,6 +510,8 @@ final class WirelessPairViewModel: ObservableObject {
         isAdvertising = true
         pinCode = nil
         endPairingCodeLiveActivity()
+        // 前台先建灵动岛活动，码到达时只更新（后台新建会被系统拒，错误码 7）。
+        if #available(iOS 16.2, *) { PairingCodeLiveActivityManager.shared.prewarm() }
         errorMessage = nil
         serviceID = nil
         port = nil
@@ -584,6 +586,8 @@ final class WirelessPairViewModel: ObservableObject {
         isAdvertising = true
         pinCode = nil
         endPairingCodeLiveActivity()
+        // 前台先建灵动岛活动，码到达时只更新（后台新建会被系统拒，错误码 7）。
+        if #available(iOS 16.2, *) { PairingCodeLiveActivityManager.shared.prewarm() }
         errorMessage = nil
         serviceID = nil
         port = nil

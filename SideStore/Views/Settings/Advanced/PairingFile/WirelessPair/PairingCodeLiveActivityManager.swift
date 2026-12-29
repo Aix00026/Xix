@@ -7,6 +7,7 @@
 
 import ActivityKit
 import Foundation
+import UIKit
 import UserNotifications
 
 /// Starts and ends the pairing-code Live Activity (Dynamic Island) shown
@@ -64,15 +65,29 @@ final class PairingCodeLiveActivityManager {
 
     private var endTask: Task<Void, Never>?
 
+    /// 错误码 7（visibility）= App 不在前台时系统拒绝新建实时活动，
+    /// 和实时活动开关、扩展签名无关。码到达时用户常已切去设置，
+    /// 所以开始配对（前台）先 prewarm 建好活动，码到了只 update；
+    /// 万一还是 visibility，记下码、回前台自动重试。
+    private var pendingPin: String?
+    private var foregroundObserver: NSObjectProtocol?
+
+    /// 前台预建活动（占位码），配对开始时调用。
+    func prewarm()
+    {
+        guard activity == nil, Activity<PairingCodeAttributes>.activities.isEmpty else { return }
+        start(pinCode: "------", notify: false)
+    }
+
     /// Start the Live Activity, or update it if one is already running
     /// (e.g. a second device connected and a new code arrived). Also posts
     /// the local-notification fallback when notification permission is
     /// granted.
-    func start(pinCode: String) {
+    func start(pinCode: String, notify: Bool = true) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             lastStartFailure = NSLocalizedString("Live Activities are turned off for Xix. Turn them on in Settings to see the pairing code in the Dynamic Island.", comment: "")
             debugLog("[PairingCodeLiveActivity] Live Activities are disabled; not starting")
-            postPinNotification(pinCode: pinCode)
+            if notify { postPinNotification(pinCode: pinCode) }
             return
         }
 
@@ -88,7 +103,7 @@ final class PairingCodeLiveActivityManager {
             lastStartFailure = nil
             Task { await existing.update(content) }
             scheduleWatchdog()
-            postPinNotification(pinCode: pinCode)
+            if notify { postPinNotification(pinCode: pinCode) }
             return
         }
 
@@ -97,7 +112,7 @@ final class PairingCodeLiveActivityManager {
             lastStartFailure = nil
             debugLog("[PairingCodeLiveActivity] Live Activity started")
             scheduleWatchdog()
-            postPinNotification(pinCode: pinCode)
+            if notify { postPinNotification(pinCode: pinCode) }
         } catch {
             // 配置已核：扩展在包内、NSSupportsLiveActivities 已开。抛错多为
             // 签名时扩展被剥离/App Group 不匹配或系统限制：清残留重试一次，
@@ -112,12 +127,32 @@ final class PairingCodeLiveActivityManager {
                 scheduleWatchdog()
             } catch {
                 let nsError = error as NSError
+                if nsError.code == 7
+                {
+                    // visibility：不在前台。回 Xix 前台自动重试，不误报关开关。
+                    if pinCode != "------" { pendingPin = pinCode }
+                    lastStartFailure = "灵动岛要在 Xix 前台开启，回到 Xix 后会自动显示配对码。"
+                    if foregroundObserver == nil
+                    {
+                        foregroundObserver = NotificationCenter.default.addObserver(
+                            forName: UIApplication.didBecomeActiveNotification,
+                            object: nil, queue: .main) { [weak self] _ in
+                            Task { @MainActor in
+                                guard let self, let pin = self.pendingPin else { return }
+                                self.pendingPin = nil
+                                self.start(pinCode: pin)
+                            }
+                        }
+                    }
+                    if notify { postPinNotification(pinCode: pinCode) }
+                    return
+                }
                 lastStartFailure = String(
                     format: NSLocalizedString("Couldn't show the pairing code in the Dynamic Island. (%@ %d) Check Settings > Xix > Live Activities, and reinstall Xix keeping its widget extension when signing.", comment: ""),
                     nsError.domain, nsError.code)
                 debugLog("[PairingCodeLiveActivity] Failed to start Live Activity: \(error)")
             }
-            postPinNotification(pinCode: pinCode)
+            if notify { postPinNotification(pinCode: pinCode) }
         }
     }
 
@@ -125,6 +160,7 @@ final class PairingCodeLiveActivityManager {
     /// cancelled). Also ends orphaned activities from an earlier launch
     /// and clears the fallback notification.
     func end() {
+        pendingPin = nil
         endTask?.cancel()
         endTask = nil
 

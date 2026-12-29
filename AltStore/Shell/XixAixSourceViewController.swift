@@ -219,6 +219,67 @@ func xixSetRemoteIcon(_ imageView: UIImageView, url: URL?, placeholderSymbol: St
     }
 }
 
+
+/// 圆形下载进度环（源列表与下载中心共用）：点按暂停/继续。
+final class XixProgressRingView: UIView
+{
+    var onTap: (() -> Void)?
+    private let trackLayer = CAShapeLayer()
+    private let progressLayer = CAShapeLayer()
+    private let centerIcon = UIImageView()
+
+    override init(frame: CGRect)
+    {
+        super.init(frame: frame)
+        for layer in [trackLayer, progressLayer]
+        {
+            layer.fillColor = UIColor.clear.cgColor
+            layer.lineWidth = 3
+            layer.lineCap = .round
+            self.layer.addSublayer(layer)
+        }
+        trackLayer.strokeColor = ShellTheme.separator.cgColor
+        progressLayer.strokeColor = XixSourceUI.blue.cgColor
+        centerIcon.tintColor = XixSourceUI.blue
+        centerIcon.contentMode = .scaleAspectFit
+        centerIcon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(centerIcon)
+        NSLayoutConstraint.activate([
+            centerIcon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            centerIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            centerIcon.widthAnchor.constraint(equalToConstant: 12),
+            centerIcon.heightAnchor.constraint(equalToConstant: 12),
+        ])
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        isUserInteractionEnabled = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func tapped() { onTap?() }
+
+    func setProgress(_ fraction: Double, paused: Bool)
+    {
+        progressLayer.strokeEnd = CGFloat(min(max(fraction, 0), 1))
+        centerIcon.image = UIImage(systemName: paused ? "play.fill" : "pause.fill")
+        accessibilityLabel = paused ? "继续下载" : "暂停下载"
+    }
+
+    override func layoutSubviews()
+    {
+        super.layoutSubviews()
+        let rect = bounds.insetBy(dx: 2, dy: 2)
+        let path = UIBezierPath(arcCenter: CGPoint(x: bounds.midX, y: bounds.midY),
+                                radius: min(rect.width, rect.height) / 2,
+                                startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: true)
+        trackLayer.path = path.cgPath
+        progressLayer.path = path.cgPath
+        trackLayer.frame = bounds
+        progressLayer.frame = bounds
+    }
+}
+
 // MARK: - 下载记录（下载中心「已完成 / 失败」的真实来源之一）
 //
 // 底座没有统一的下载队列对外接口：进行中的任务挂在
@@ -242,6 +303,11 @@ struct XixDownloadRecord: Codable, Identifiable
     var date: Date
     var state: State
     var message: String?
+    // 下载完成保存的 IPA（Documents/XixDownloads），点「导入」进待安装。
+    var version: String?
+    var sizeBytes: Int64?
+    var fileName: String?
+    var imported: Bool?
 }
 
 enum XixDownloadRecordStore
@@ -271,7 +337,7 @@ enum XixDownloadRecordStore
 
     /// 开始一笔下载；同包名旧的进行中记录直接复用，避免重复行。
     @discardableResult
-    static func start(name: String, bundleIdentifier: String, iconURL: URL?) -> String
+    static func start(name: String, bundleIdentifier: String, iconURL: URL?, version: String? = nil, sizeBytes: Int64? = nil) -> String
     {
         var hidden = hiddenBundleIDs
         hidden.remove(bundleIdentifier)
@@ -282,6 +348,8 @@ enum XixDownloadRecordStore
             all[index].date = Date()
             all[index].name = name
             all[index].iconURLString = iconURL?.absoluteString
+            all[index].version = version ?? all[index].version
+            all[index].sizeBytes = sizeBytes ?? all[index].sizeBytes
             let id = all[index].id
             save(all)
             return id
@@ -289,7 +357,7 @@ enum XixDownloadRecordStore
         let record = XixDownloadRecord(
             id: UUID().uuidString, name: name, bundleIdentifier: bundleIdentifier,
             iconURLString: iconURL?.absoluteString, date: Date(),
-            state: .downloading, message: nil)
+            state: .downloading, message: nil, version: version, sizeBytes: sizeBytes)
         all.append(record)
         save(all)
         return record.id
@@ -327,13 +395,78 @@ enum XixDownloadRecordStore
         save(records().filter { $0.state == .downloading })
     }
 
-    /// 左滑删除单条：删记录 + 隐藏该包名的反推记录。
+    /// 移除下载记录：删记录 + 已下载文件 + 隐藏反推记录。
     static func deleteRecord(bundleIdentifier: String)
     {
         var hidden = hiddenBundleIDs
         hidden.insert(bundleIdentifier)
         hiddenBundleIDs = hidden
+        for record in records() where record.bundleIdentifier == bundleIdentifier
+        {
+            if let fileName = record.fileName
+            {
+                try? FileManager.default.removeItem(at: downloadsDirectory.appendingPathComponent(fileName))
+            }
+        }
         save(records().filter { $0.bundleIdentifier != bundleIdentifier })
+    }
+
+    static var downloadsDirectory: URL
+    {
+        let dir = FileManager.default.documentsDirectory
+            .appendingPathComponent("XixDownloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func record(bundleIdentifier: String) -> XixDownloadRecord?
+    {
+        records().first { $0.bundleIdentifier == bundleIdentifier }
+    }
+
+    /// 已下载完成且文件还在的记录（源列表显示「导入」）。
+    static func downloadedRecord(bundleIdentifier: String) -> XixDownloadRecord?
+    {
+        guard let record = record(bundleIdentifier: bundleIdentifier),
+              record.state == .finished, let fileName = record.fileName,
+              FileManager.default.fileExists(
+                atPath: downloadsDirectory.appendingPathComponent(fileName).path)
+        else { return nil }
+        return record
+    }
+
+    static func markDownloaded(id: String, fileName: String, sizeBytes: Int64, version: String?)
+    {
+        var all = records()
+        guard let index = all.firstIndex(where: { $0.id == id }) else { return }
+        all[index].state = .finished
+        all[index].date = Date()
+        all[index].fileName = fileName
+        all[index].sizeBytes = sizeBytes
+        all[index].version = version
+        all[index].imported = false
+        all[index].message = nil
+        save(all)
+    }
+
+    static func markImported(bundleIdentifier: String)
+    {
+        var all = records()
+        guard let index = all.firstIndex(where: { $0.bundleIdentifier == bundleIdentifier })
+        else { return }
+        all[index].imported = true
+        save(all)
+    }
+
+    /// 把已下载 IPA 导入待安装列表。
+    @MainActor
+    static func importDownloaded(bundleIdentifier: String) async throws
+    {
+        guard let record = downloadedRecord(bundleIdentifier: bundleIdentifier),
+              let fileName = record.fileName else { throw PendingIPAError.invalidIPA }
+        _ = try await PendingIPAStore.shared.add(
+            from: downloadsDirectory.appendingPathComponent(fileName))
+        markImported(bundleIdentifier: bundleIdentifier)
     }
 }
 
@@ -636,53 +769,62 @@ extension XixAixActivationSheetViewController: UITextFieldDelegate
 
 final class XixDownloadCenterViewController: UIViewController, UITableViewDataSource, UITableViewDelegate
 {
-    private struct Item
+    struct Item
     {
         var name: String
+        var version: String?
         var bundleIdentifier: String
         var iconURL: URL?
         var localIcon: UIImage?
         var detail: String
-        var progress: Double? // 非 nil = 正在下载
-        var isFailed: Bool = false
+        var kind: Kind
+        enum Kind { case downloading(Double, Bool), paused, downloaded(Bool), failed }
     }
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = UILabel()
+    private let selectButton = UIButton(type: .system)
+    private let bottomBar = UIView()
+    private let removeSelectedButton = UIButton(type: .system)
+    private let importSelectedButton = UIButton(type: .system)
     private var timer: Timer?
-
-    private var activeItems: [Item] = []
-    private var finishedItems: [Item] = []
-    private var failedItems: [Item] = []
+    private var bottomBarHeight: NSLayoutConstraint?
+    private var isSelecting = false
+    private var selectedIDs = Set<String>()
+    private var sectionsData: [(title: String, items: [Item])] = []
 
     override func viewDidLoad()
     {
         super.viewDidLoad()
         view.backgroundColor = ShellTheme.background
 
-        let titleLabel = UILabel()
-        titleLabel.text = "下载中心"
-        titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
-        titleLabel.textColor = ShellTheme.primaryText
-
-        let clearButton = UIButton(type: .system)
-        clearButton.setTitle("清除记录", for: .normal)
-        clearButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        clearButton.setTitleColor(XixSourceUI.blue, for: .normal)
-        clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
-
         let closeButton = UIButton(type: .system)
-        closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        closeButton.tintColor = ShellTheme.secondaryText
+        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration:
+            UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)), for: .normal)
+        closeButton.tintColor = ShellTheme.primaryText
+        closeButton.backgroundColor = ShellTheme.card
+        closeButton.layer.cornerRadius = 16
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
 
-        let header = UIStackView(arrangedSubviews: [titleLabel, clearButton, closeButton])
-        header.axis = .horizontal
-        header.spacing = 16
-        header.alignment = .center
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        header.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(header)
+        let titleLabel = UILabel()
+        titleLabel.text = "下载中心"
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.textColor = ShellTheme.primaryText
+        titleLabel.textAlignment = .center
+
+        selectButton.setTitle("选择", for: .normal)
+        selectButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
+        selectButton.setTitleColor(XixSourceUI.blue, for: .normal)
+        selectButton.backgroundColor = ShellTheme.card
+        selectButton.layer.cornerRadius = 16
+        selectButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
+        selectButton.addTarget(self, action: #selector(selectTapped), for: .touchUpInside)
+
+        for subview in [closeButton, titleLabel, selectButton]
+        {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(subview)
+        }
 
         tableView.backgroundColor = ShellTheme.background
         tableView.separatorStyle = .none
@@ -700,30 +842,56 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(emptyLabel)
 
+        bottomBar.backgroundColor = ShellTheme.card
+        bottomBar.isHidden = true
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomBar)
+        removeSelectedButton.setTitle("移除所选", for: .normal)
+        removeSelectedButton.setTitleColor(.systemRed, for: .normal)
+        removeSelectedButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        removeSelectedButton.addTarget(self, action: #selector(removeSelectedTapped), for: .touchUpInside)
+        importSelectedButton.setTitle("导入所选", for: .normal)
+        importSelectedButton.setTitleColor(XixSourceUI.blue, for: .normal)
+        importSelectedButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        importSelectedButton.addTarget(self, action: #selector(importSelectedTapped), for: .touchUpInside)
+        for button in [removeSelectedButton, importSelectedButton]
+        {
+            button.translatesAutoresizingMaskIntoConstraints = false
+            bottomBar.addSubview(button)
+        }
+
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            tableView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 18),
+            closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
+            closeButton.widthAnchor.constraint(equalToConstant: 32),
+            closeButton.heightAnchor.constraint(equalToConstant: 32),
+            titleLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            selectButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            selectButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
+            tableView.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 14),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tableView.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
+            bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            removeSelectedButton.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 28),
+            removeSelectedButton.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
+            importSelectedButton.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -28),
+            importSelectedButton.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
             emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             emptyLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
             emptyLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
         ])
 
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(progressDidChange),
-            name: AppManager.didChangeAppProgressNotification, object: nil)
+        bottomBarHeight = bottomBar.heightAnchor.constraint(equalToConstant: 0)
+        bottomBarHeight?.isActive = true
         NotificationCenter.default.addObserver(
             self, selector: #selector(progressDidChange),
             name: XixDownloadRecordStore.didChangeNotification, object: nil)
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(progressDidChange),
-            name: PendingIPAStore.didChangeNotification, object: nil)
-
         reload()
     }
 
@@ -733,7 +901,7 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         reload()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.refreshActiveProgress()
+            self?.reload()
         }
     }
 
@@ -750,233 +918,228 @@ final class XixDownloadCenterViewController: UIViewController, UITableViewDataSo
         dismiss(animated: true)
     }
 
-    @objc private func clearTapped()
+    @objc private func selectTapped()
     {
         XixSourceUI.haptic()
-        XixDownloadRecordStore.clearFinished()
+        isSelecting.toggle()
+        selectedIDs.removeAll()
+        selectButton.setTitle(isSelecting ? "完成" : "选择", for: .normal)
+        bottomBar.isHidden = !isSelecting
+        bottomBarHeight?.constant = isSelecting ? 72 : 0
         reload()
     }
 
     @objc private func progressDidChange()
     {
-        // 进度通知可能在后台线程发出。
         DispatchQueue.main.async { [weak self] in self?.reload() }
     }
 
-    // MARK: 数据合并
+    @objc private func removeSelectedTapped()
+    {
+        XixSourceUI.haptic(.medium)
+        for bundleID in selectedIDs
+        {
+            XixFastDownloader.shared.cancel(bundleID: bundleID)
+            XixDownloadRecordStore.deleteRecord(bundleIdentifier: bundleID)
+        }
+        selectedIDs.removeAll()
+        reload()
+    }
+
+    @objc private func importSelectedTapped()
+    {
+        let ids = Array(selectedIDs)
+        Task { @MainActor in
+            for bundleID in ids
+            {
+                try? await XixDownloadRecordStore.importDownloaded(bundleIdentifier: bundleID)
+            }
+            XixSourceUI.successHaptic()
+            self.selectedIDs.removeAll()
+            self.reload()
+        }
+    }
 
     private func reload()
     {
-        let context = DatabaseManager.shared.viewContext
-
-        // 候选包名 → 名称 / 图标：源应用 + 已安装 + 待安装 + 下载记录。
-        var names: [String: (name: String, iconURL: URL?)] = [:]
-        let storeRequest = StoreApp.fetchRequest() as NSFetchRequest<StoreApp>
-        storeRequest.propertiesToFetch = ["name", "bundleIdentifier", "iconURL"]
-        storeRequest.returnsObjectsAsFaults = false
-        for app in (try? context.fetch(storeRequest)) ?? []
+        var downloading: [Item] = []
+        var paused: [Item] = []
+        var downloaded: [Item] = []
+        var failed: [Item] = []
+        for record in XixDownloadRecordStore.records()
         {
-            names[app.bundleIdentifier] = (app.name, app.iconURL)
-        }
-
-        let installedRequest = InstalledApp.fetchRequest() as NSFetchRequest<InstalledApp>
-        installedRequest.returnsObjectsAsFaults = false
-        let installed = (try? context.fetch(installedRequest)) ?? []
-        for app in installed where names[app.bundleIdentifier] == nil
-        {
-            names[app.bundleIdentifier] = (app.name, app.storeApp?.iconURL)
-        }
-
-        var localIcons: [String: UIImage] = [:]
-        for item in PendingIPAStore.shared.items
-        {
-            if names[item.bundleIdentifier] == nil
+            let iconURL = record.iconURLString.flatMap { URL(string: $0) }
+            switch record.state
             {
-                names[item.bundleIdentifier] = (item.name, nil)
+            case .downloading:
+                let bytes = XixFastDownloader.bytes(bundleID: record.bundleIdentifier)
+                let total = bytes.total > 0 ? bytes.total : (record.sizeBytes ?? 0)
+                let fraction = total > 0 ? min(1, Double(bytes.written) / Double(total)) : 0
+                let isPaused = XixFastDownloader.isPaused(bundleID: record.bundleIdentifier)
+                let detail: String
+                if total > 0
+                {
+                    detail = (isPaused ? "已暂停 · " : "")
+                        + "\(XixSourceUI.sizeText(max(bytes.written, 0)) ?? "0 KB") / \(XixSourceUI.sizeText(total) ?? "")"
+                }
+                else
+                {
+                    detail = isPaused ? "已暂停" : "正在下载…"
+                }
+                let item = Item(name: record.name, version: record.version,
+                                bundleIdentifier: record.bundleIdentifier, iconURL: iconURL,
+                                localIcon: nil, detail: detail,
+                                kind: isPaused ? .paused : .downloading(fraction, false))
+                if isPaused { paused.append(item) } else { downloading.append(item) }
+            case .finished:
+                guard XixDownloadRecordStore.downloadedRecord(
+                    bundleIdentifier: record.bundleIdentifier) != nil else { continue }
+                let size = XixSourceUI.sizeText(record.sizeBytes) ?? ""
+                downloaded.append(Item(
+                    name: record.name, version: record.version,
+                    bundleIdentifier: record.bundleIdentifier, iconURL: iconURL,
+                    localIcon: nil,
+                    detail: (record.imported == true ? "已导入 · " : "") + size,
+                    kind: .downloaded(record.imported == true)))
+            case .failed:
+                if XixDownloadRecordStore.hiddenBundleIDs.contains(record.bundleIdentifier) { continue }
+                failed.append(Item(name: record.name, version: record.version,
+                                   bundleIdentifier: record.bundleIdentifier, iconURL: iconURL,
+                                   localIcon: nil, detail: record.message ?? "下载失败",
+                                   kind: .failed))
             }
-            localIcons[item.bundleIdentifier] = PendingIPAStore.shared.icon(for: item)
         }
-
-        let records = XixDownloadRecordStore.records()
-        for record in records where names[record.bundleIdentifier] == nil
-        {
-            names[record.bundleIdentifier] = (record.name, record.iconURLString.flatMap { URL(string: $0) })
-        }
-
-        // 正在下载：逐个包名查实时进度。
-        var active: [Item] = []
-        var activeIDs = Set<String>()
-        for (bundleID, info) in names
-        {
-            guard let progress = AppManager.shared.refreshProgress(forBundleID: bundleID),
-                  !progress.isCancelled, progress.fractionCompleted < 1.0 else { continue }
-            activeIDs.insert(bundleID)
-            active.append(Item(
-                name: info.name, bundleIdentifier: bundleID, iconURL: info.iconURL,
-                localIcon: localIcons[bundleID],
-                detail: "正在下载安装…" + (XixFastDownloader.speedText(bundleID: bundleID).map { " · \($0)" } ?? ""),
-                progress: progress.fractionCompleted))
-        }
-        // 记录里标了进行中、但进度还没注册上的（刚点获取），也先显示。
-        for record in records where record.state == .downloading && !activeIDs.contains(record.bundleIdentifier)
-        {
-            active.append(Item(
-                name: record.name, bundleIdentifier: record.bundleIdentifier,
-                iconURL: record.iconURLString.flatMap { URL(string: $0) },
-                localIcon: nil, detail: "准备中…", progress: 0))
-        }
-        activeItems = active.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-
-        // 已完成：下载记录（成功）+ 已安装应用，按时间倒序去重。
-        var finished: [Item] = []
-        var finishedIDs = Set<String>()
-        for record in records where record.state == .finished && !activeIDs.contains(record.bundleIdentifier)
-        {
-            finishedIDs.insert(record.bundleIdentifier)
-            finished.append(Item(
-                name: record.name, bundleIdentifier: record.bundleIdentifier,
-                iconURL: record.iconURLString.flatMap { URL(string: $0) },
-                localIcon: nil,
-                detail: "已完成 · \(XixSourceUI.minuteText(record.date) ?? "")",
-                progress: nil))
-        }
-        let installedSorted = installed.sorted { $0.installedDate > $1.installedDate }
-        for app in installedSorted.prefix(50)
-        where !finishedIDs.contains(app.bundleIdentifier) && !activeIDs.contains(app.bundleIdentifier)
-            && app.installedDate > XixDownloadRecordStore.clearedThrough
-            && !XixDownloadRecordStore.hiddenBundleIDs.contains(app.bundleIdentifier)
-        {
-            finished.append(Item(
-                name: app.name, bundleIdentifier: app.bundleIdentifier,
-                iconURL: app.storeApp?.iconURL, localIcon: nil,
-                detail: "已安装 · \(XixSourceUI.dayText(app.installedDate) ?? "")",
-                progress: nil))
-        }
-        finishedItems = finished
-
-        failedItems = records.filter { $0.state == .failed && !XixDownloadRecordStore.hiddenBundleIDs.contains($0.bundleIdentifier) }.map { record in
-            Item(name: record.name, bundleIdentifier: record.bundleIdentifier,
-                 iconURL: record.iconURLString.flatMap { URL(string: $0) },
-                 localIcon: nil,
-                 detail: record.message ?? "下载失败",
-                 progress: nil, isFailed: true)
-        }
-
-        emptyLabel.isHidden = !(activeItems.isEmpty && finishedItems.isEmpty && failedItems.isEmpty)
+        sectionsData = []
+        if !downloading.isEmpty { sectionsData.append((title: "正在下载", items: downloading)) }
+        if !paused.isEmpty { sectionsData.append((title: "已暂停", items: paused)) }
+        if !downloaded.isEmpty { sectionsData.append((title: "已下载", items: downloaded)) }
+        if !failed.isEmpty { sectionsData.append((title: "下载失败", items: failed)) }
+        emptyLabel.isHidden = !sectionsData.isEmpty
         tableView.reloadData()
     }
 
-    /// 定时只更新进行中进度，不重扫全库。
-    private func refreshActiveProgress()
-    {
-        guard !activeItems.isEmpty else { return }
-        var changed = false
-        for index in activeItems.indices
-        {
-            let bundleID = activeItems[index].bundleIdentifier
-            if let progress = AppManager.shared.refreshProgress(forBundleID: bundleID),
-               !progress.isCancelled, progress.fractionCompleted < 1.0
-            {
-                activeItems[index].progress = progress.fractionCompleted
-                activeItems[index].detail = "正在下载安装…" + (XixFastDownloader.speedText(bundleID: bundleID).map { " · \($0)" } ?? "")
-            }
-            else if activeItems[index].progress != nil
-            {
-                changed = true // 已结束，整表重扫归类
-            }
-        }
-        if changed
-        {
-            reload()
-        }
-        else
-        {
-            tableView.reloadData()
-        }
-    }
-
-    // MARK: 表格
-
-    private var sections: [(title: String, items: [Item])]
-    {
-        var result: [(String, [Item])] = []
-        if !activeItems.isEmpty { result.append((title: "正在下载", items: activeItems)) }
-        if !finishedItems.isEmpty { result.append((title: "已完成", items: finishedItems)) }
-        if !failedItems.isEmpty { result.append((title: "下载失败", items: failedItems)) }
-        return result
-    }
-
-    func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+    func numberOfSections(in tableView: UITableView) -> Int { sectionsData.count }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
     {
-        sections[section].items.count
+        sectionsData[section].items.count
     }
 
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView?
     {
         let label = UILabel()
-        label.text = sections[section].title
-        label.font = .systemFont(ofSize: 15, weight: .bold)
-        label.textColor = ShellTheme.primaryText
+        label.text = sectionsData[section].title
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = ShellTheme.secondaryText
         let container = UIView()
         container.backgroundColor = ShellTheme.background
         label.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
-            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 24),
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -4),
         ])
         return container
     }
 
-    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { 42 }
+    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { 34 }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell
     {
         let cell = tableView.dequeueReusableCell(withIdentifier: "XixDownloadCell", for: indexPath) as! XixDownloadCell
-        let item = sections[indexPath.section].items[indexPath.row]
-        cell.configure(name: item.name, detail: item.detail,
-                       progress: item.progress, isFailed: item.isFailed,
-                       iconURL: item.iconURL, localIcon: item.localIcon,
-                       isPaused: XixFastDownloader.isPaused(bundleID: item.bundleIdentifier))
-        cell.onTogglePause = { [weak self] in
-            XixSourceUI.haptic(.medium)
-            if XixFastDownloader.isPaused(bundleID: item.bundleIdentifier)
-            {
-                XixFastDownloader.shared.resume(bundleID: item.bundleIdentifier)
-            }
-            else
-            {
-                XixFastDownloader.shared.pause(bundleID: item.bundleIdentifier)
-            }
-            self?.reload()
-        }
+        let item = sectionsData[indexPath.section].items[indexPath.row]
+        cell.configure(item: item, selecting: isSelecting,
+                       selected: selectedIDs.contains(item.bundleIdentifier))
+        cell.onAction = { [weak self] in self?.actionTapped(item) }
         return cell
     }
 
-    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { 76 }
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat { 72 }
 
-    /// 左滑删除（带触感反馈）。
-    func tableView(_ tableView: UITableView,
-                   trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration?
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath)
     {
-        let item = sections[indexPath.section].items[indexPath.row]
-        let delete = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, completion in
-            XixSourceUI.haptic(.medium)
-            if item.progress != nil
-            {
-                XixFastDownloader.shared.cancel(bundleID: item.bundleIdentifier)
-            }
-            XixDownloadRecordStore.deleteRecord(bundleIdentifier: item.bundleIdentifier)
-            self?.reload()
-            completion(true)
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard isSelecting else { return }
+        let item = sectionsData[indexPath.section].items[indexPath.row]
+        XixSourceUI.haptic()
+        if selectedIDs.contains(item.bundleIdentifier)
+        {
+            selectedIDs.remove(item.bundleIdentifier)
         }
-        delete.image = UIImage(systemName: "trash")
-        let config = UISwipeActionsConfiguration(actions: [delete])
-        config.performsFirstActionWithFullSwipe = true
-        return config
+        else
+        {
+            selectedIDs.insert(item.bundleIdentifier)
+        }
+        tableView.reloadData()
+    }
+
+    /// 长按菜单（照参考流程）：导入到空间 / 移除下载记录。无左滑删除。
+    func tableView(_ tableView: UITableView,
+                   contextMenuConfigurationForRowAt indexPath: IndexPath,
+                   point: CGPoint) -> UIContextMenuConfiguration?
+    {
+        let item = sectionsData[indexPath.section].items[indexPath.row]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            var actions: [UIMenuElement] = []
+            if case .downloaded = item.kind
+            {
+                actions.append(UIAction(title: "导入到空间",
+                                        image: UIImage(systemName: "cube")) { _ in
+                    XixSourceUI.haptic()
+                    let alert = UIAlertController(
+                        title: "导入到空间", message: "空间容器下一版开放，先导入待安装签名。",
+                        preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "好", style: .default))
+                    self?.present(alert, animated: true)
+                })
+            }
+            actions.append(UIAction(title: "移除下载记录",
+                                    image: UIImage(systemName: "trash"),
+                                    attributes: .destructive) { _ in
+                XixSourceUI.haptic(.medium)
+                XixFastDownloader.shared.cancel(bundleID: item.bundleIdentifier)
+                XixDownloadRecordStore.deleteRecord(bundleIdentifier: item.bundleIdentifier)
+                self?.reload()
+            })
+            return UIMenu(children: actions)
+        }
+    }
+
+    private func actionTapped(_ item: Item)
+    {
+        XixSourceUI.haptic(.medium)
+        switch item.kind
+        {
+        case .downloading:
+            XixFastDownloader.shared.pause(bundleID: item.bundleIdentifier)
+            reload()
+        case .paused:
+            XixFastDownloader.shared.resume(bundleID: item.bundleIdentifier)
+            reload()
+        case .downloaded(let imported):
+            guard !imported else { return }
+            Task { @MainActor in
+                do
+                {
+                    try await XixDownloadRecordStore.importDownloaded(
+                        bundleIdentifier: item.bundleIdentifier)
+                    XixSourceUI.successHaptic()
+                }
+                catch
+                {
+                    let alert = UIAlertController(title: "导入失败",
+                                                  message: error.localizedDescription,
+                                                  preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "好", style: .default))
+                    present(alert, animated: true)
+                }
+                reload()
+            }
+        case .failed:
+            XixDownloadRecordStore.deleteRecord(bundleIdentifier: item.bundleIdentifier)
+            reload()
+        }
     }
 }
 
@@ -986,10 +1149,11 @@ private final class XixDownloadCell: UITableViewCell
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
     private let detailLabel = UILabel()
-    private let percentLabel = UILabel()
-    private let progressView = UIProgressView(progressViewStyle: .default)
-    private let pauseButton = UIButton(type: .system)
-    var onTogglePause: (() -> Void)?
+    private let actionButton = UIButton(type: .system)
+    private let ringView = XixProgressRingView()
+    private let checkView = UIImageView()
+    private var checkWidth: NSLayoutConstraint?
+    var onAction: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?)
     {
@@ -1003,6 +1167,10 @@ private final class XixDownloadCell: UITableViewCell
         cardView.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(cardView)
 
+        checkView.tintColor = XixSourceUI.blue
+        checkView.translatesAutoresizingMaskIntoConstraints = false
+        cardView.addSubview(checkView)
+
         iconView.layer.cornerRadius = 12
         iconView.clipsToBounds = true
         iconView.backgroundColor = XixSourceUI.blue.withAlphaComponent(0.12)
@@ -1011,73 +1179,69 @@ private final class XixDownloadCell: UITableViewCell
 
         nameLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         nameLabel.textColor = ShellTheme.primaryText
-        nameLabel.numberOfLines = 1
         detailLabel.font = .systemFont(ofSize: 13)
         detailLabel.textColor = ShellTheme.secondaryText
-        detailLabel.numberOfLines = 1
-        percentLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        percentLabel.textColor = XixSourceUI.blue
-        progressView.progressTintColor = XixSourceUI.blue
-        progressView.trackTintColor = ShellTheme.separator
-
-        let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel, progressView])
+        let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
         textStack.axis = .vertical
-        textStack.spacing = 4
+        textStack.spacing = 3
         textStack.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(textStack)
-        percentLabel.translatesAutoresizingMaskIntoConstraints = false
-        cardView.addSubview(percentLabel)
-        pauseButton.tintColor = XixSourceUI.blue
-        pauseButton.translatesAutoresizingMaskIntoConstraints = false
-        pauseButton.addAction(UIAction { [weak self] _ in self?.onTogglePause?() }, for: .touchUpInside)
-        cardView.addSubview(pauseButton)
+
+        actionButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        actionButton.setTitleColor(XixSourceUI.blue, for: .normal)
+        actionButton.backgroundColor = XixSourceUI.blue.withAlphaComponent(0.12)
+        actionButton.layer.cornerRadius = 15
+        actionButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
+        actionButton.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.addAction(UIAction { [weak self] _ in self?.onAction?() }, for: .touchUpInside)
+        cardView.addSubview(actionButton)
+
+        ringView.translatesAutoresizingMaskIntoConstraints = false
+        ringView.onTap = { [weak self] in self?.onAction?() }
+        cardView.addSubview(ringView)
 
         NSLayoutConstraint.activate([
             cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
             cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5),
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            iconView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
+            checkView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 12),
+            checkView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+
+            checkView.heightAnchor.constraint(equalToConstant: 24),
+            iconView.leadingAnchor.constraint(equalTo: checkView.trailingAnchor, constant: 8),
             iconView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 48),
             iconView.heightAnchor.constraint(equalToConstant: 48),
             textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
             textStack.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
-            textStack.trailingAnchor.constraint(equalTo: percentLabel.leadingAnchor, constant: -10),
-            percentLabel.trailingAnchor.constraint(equalTo: pauseButton.leadingAnchor, constant: -6),
-            percentLabel.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
-            pauseButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -10),
-            pauseButton.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
-            pauseButton.widthAnchor.constraint(equalToConstant: 36),
-            pauseButton.heightAnchor.constraint(equalToConstant: 36),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -10),
+            actionButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            actionButton.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            ringView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -18),
+            ringView.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            ringView.widthAnchor.constraint(equalToConstant: 30),
+            ringView.heightAnchor.constraint(equalToConstant: 30),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(name: String, detail: String, progress: Double?,
-                   isFailed: Bool, iconURL: URL?, localIcon: UIImage?, isPaused: Bool = false)
+    fileprivate func configure(item: XixDownloadCenterViewController.Item,
+                               selecting: Bool, selected: Bool)
     {
-        nameLabel.text = name
-        detailLabel.text = detail
-        detailLabel.textColor = isFailed ? .systemRed : ShellTheme.secondaryText
-        pauseButton.isHidden = progress == nil
-        pauseButton.setImage(UIImage(systemName: isPaused ? "play.circle.fill" : "pause.circle.fill",
-                                     withConfiguration: UIImage.SymbolConfiguration(pointSize: 26)), for: .normal)
-        if let progress
+        nameLabel.text = item.name + (item.version.map { "  v\($0)" } ?? "")
+        detailLabel.text = item.detail
+        checkView.isHidden = !selecting
+        if checkWidth == nil
         {
-            progressView.isHidden = false
-            progressView.progress = Float(progress)
-            percentLabel.text = "\(Int((progress * 100).rounded()))%"
-            percentLabel.isHidden = false
+            checkWidth = checkView.widthAnchor.constraint(equalToConstant: 0)
+            checkWidth?.isActive = true
         }
-        else
-        {
-            progressView.isHidden = true
-            percentLabel.isHidden = true
-        }
-        if let localIcon
+        checkWidth?.constant = selecting ? 24 : 0
+        checkView.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle")
+        if let localIcon = item.localIcon
         {
             iconView.layer.setValue(nil, forKey: "xixIconURL")
             iconView.image = localIcon
@@ -1085,7 +1249,33 @@ private final class XixDownloadCell: UITableViewCell
         }
         else
         {
-            xixSetRemoteIcon(iconView, url: iconURL, placeholderSymbol: "app.fill")
+            xixSetRemoteIcon(iconView, url: item.iconURL, placeholderSymbol: "app.fill")
+        }
+        switch item.kind
+        {
+        case .downloading(let fraction, let paused):
+            actionButton.isHidden = true
+            ringView.isHidden = false
+            ringView.setProgress(fraction, paused: paused)
+            detailLabel.textColor = ShellTheme.secondaryText
+        case .paused:
+            ringView.isHidden = true
+            actionButton.isHidden = false
+            actionButton.setTitle("继续", for: .normal)
+            actionButton.isEnabled = true
+            detailLabel.textColor = ShellTheme.secondaryText
+        case .downloaded(let imported):
+            ringView.isHidden = true
+            actionButton.isHidden = false
+            actionButton.setTitle(imported ? "已导入" : "导入", for: .normal)
+            actionButton.isEnabled = !imported
+            detailLabel.textColor = ShellTheme.secondaryText
+        case .failed:
+            ringView.isHidden = true
+            actionButton.isHidden = false
+            actionButton.setTitle("移除", for: .normal)
+            actionButton.isEnabled = true
+            detailLabel.textColor = .systemRed
         }
     }
 }

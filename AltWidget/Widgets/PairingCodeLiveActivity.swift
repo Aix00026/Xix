@@ -30,7 +30,7 @@ struct PairingCodeLiveActivity: Widget {
                     Text("Pairing Code")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text(context.state.pinCode)
+                    Text(context.state.pinCode.contains("-") ? "等待配对" : context.state.pinCode)
                         .font(.system(size: 28, weight: .bold, design: .monospaced))
                 }
                 Spacer()
@@ -49,7 +49,7 @@ struct PairingCodeLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 4) {
-                        Text(context.state.pinCode)
+                        Text(context.state.pinCode.contains("-") ? "等待配对" : context.state.pinCode)
                             .font(.system(size: 36, weight: .bold, design: .monospaced))
                         Text("Enter this 6-digit code on the connecting device to complete pairing.")
                             .font(.caption2)
@@ -60,7 +60,7 @@ struct PairingCodeLiveActivity: Widget {
             } compactLeading: {
                 Image(systemName: "person.badge.key.fill")
             } compactTrailing: {
-                Text(context.state.pinCode)
+                Text(context.state.pinCode.contains("-") ? "等待配对" : context.state.pinCode)
                     .font(.system(.caption, design: .monospaced).bold())
             } minimal: {
                 Image(systemName: "person.badge.key.fill")
