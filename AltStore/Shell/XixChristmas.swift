@@ -58,8 +58,8 @@ final class XixSnowView: UIView
             return cell
         }
         layer.emitterCells = [
-            makeCell(birthRate: 9, velocity: 20, scale: 0.10, scaleRange: 0.04, alpha: 0.70),
-            makeCell(birthRate: 6, velocity: 30, scale: 0.18, scaleRange: 0.06, alpha: 0.92),
+            makeCell(birthRate: 9, velocity: 20, scale: 0.055, scaleRange: 0.02, alpha: 0.70),
+            makeCell(birthRate: 6, velocity: 30, scale: 0.09, scaleRange: 0.03, alpha: 0.92),
         ]
         self.layer.addSublayer(layer)
         emitter = layer
