@@ -21,90 +21,118 @@ final class XixSnowView: UIView
         guard bounds.width > 0, bounds.height > 0 else { return }
         if let emitter
         {
-            // 全屏覆盖时尺寸会变（旋转/分屏），发射线始终贴屏幕最上方整宽
+            // 发射区铺满整个界面：雪从上到下处处都有，不只堆在上面
             emitter.frame = bounds
-            emitter.emitterPosition = CGPoint(x: bounds.width / 2, y: -10)
-            emitter.emitterSize = CGSize(width: bounds.width, height: 1)
+            emitter.emitterPosition = CGPoint(x: bounds.width / 2, y: bounds.height / 2)
+            emitter.emitterSize = bounds.size
             return
         }
         let layer = CAEmitterLayer()
         layer.frame = bounds
-        layer.emitterPosition = CGPoint(x: bounds.width / 2, y: -10)
-        layer.emitterSize = CGSize(width: bounds.width, height: 1)
-        layer.emitterShape = .line
+        layer.emitterPosition = CGPoint(x: bounds.width / 2, y: bounds.height / 2)
+        layer.emitterSize = bounds.size
+        layer.emitterShape = .rectangle
         layer.zPosition = 999
-        // 预热：一打开三页就已经满屏飘雪，不用等雪从顶部慢慢落下来
-        layer.beginTime = CACurrentMediaTime() - 10
         let image = Self.snowflakeImage().cgImage
-        // 两层雪花（远小近大），都必须朝下飘：
-        // emissionLongitude 默认 0 是朝右横飞出屏幕，之前没设所以三页看不到雪。
+        // 两层雪花（远小近大），笔直朝下飘：不旋转、不斜飘、不歪。
         func makeCell(birthRate: Float, velocity: CGFloat, scale: CGFloat,
                       scaleRange: CGFloat, alpha: Float) -> CAEmitterCell
         {
             let cell = CAEmitterCell()
             cell.birthRate = birthRate
-            cell.lifetime = 14
-            cell.lifetimeRange = 3
+            cell.lifetime = 18
+            cell.lifetimeRange = 4
             cell.velocity = velocity
-            cell.velocityRange = 14
+            cell.velocityRange = 8
             cell.emissionLongitude = .pi / 2 // 朝下
-            cell.emissionRange = 0.28 // 左右微微散开
-            cell.yAcceleration = 6
-            cell.xAcceleration = 3
+            cell.emissionRange = 0.05 // 几乎笔直，只有一点点自然散开
+            cell.yAcceleration = 2
+            cell.xAcceleration = 0
             cell.scale = scale
             cell.scaleRange = scaleRange
             cell.color = UIColor.white.withAlphaComponent(CGFloat(alpha)).cgColor
-            cell.alphaRange = 0.15
-            cell.spin = 0.4
-            cell.spinRange = 0.6
+            cell.alphaRange = 0.12
+            cell.spin = 0
+            cell.spinRange = 0
             cell.contents = image
             return cell
         }
         layer.emitterCells = [
-            makeCell(birthRate: 10, velocity: 42, scale: 0.13, scaleRange: 0.05, alpha: 0.75),
-            makeCell(birthRate: 7, velocity: 58, scale: 0.24, scaleRange: 0.08, alpha: 0.95),
+            makeCell(birthRate: 9, velocity: 34, scale: 0.10, scaleRange: 0.04, alpha: 0.70),
+            makeCell(birthRate: 6, velocity: 48, scale: 0.18, scaleRange: 0.06, alpha: 0.92),
         ]
         self.layer.addSublayer(layer)
         emitter = layer
     }
 
+    /// 精致真雪花：六臂、每臂三对递减分枝、中心小六边形，细线条带柔光，
+    /// 不描粗蓝边（之前粗边显得脏和丑）。
     private static func snowflakeImage() -> UIImage
     {
-        let size = CGSize(width: 48, height: 48)
+        let size = CGSize(width: 72, height: 72)
         return UIGraphicsImageRenderer(size: size).image { ctx in
             let c = ctx.cgContext
             c.setLineCap(.round)
-            let center = CGPoint(x: 24, y: 24)
+            c.setLineJoin(.round)
+            let center = CGPoint(x: 36, y: 36)
             func flakePath() -> CGPath
             {
                 let path = CGMutablePath()
+                // 中心小六边形
                 for i in 0..<6
                 {
-                    let angle = CGFloat(i) * .pi / 3
-                    let end = CGPoint(x: center.x + cos(angle) * 18,
-                                      y: center.y + sin(angle) * 18)
+                    let a = CGFloat(i) * .pi / 3 - .pi / 2
+                    let pt = CGPoint(x: center.x + cos(a) * 5,
+                                     y: center.y + sin(a) * 5)
+                    if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                }
+                path.closeSubpath()
+                for i in 0..<6
+                {
+                    let angle = CGFloat(i) * .pi / 3 - .pi / 2
+                    let dir = CGPoint(x: cos(angle), y: sin(angle))
+                    let end = CGPoint(x: center.x + dir.x * 30,
+                                      y: center.y + dir.y * 30)
                     path.move(to: center)
                     path.addLine(to: end)
-                    for sign: CGFloat in [-1, 1]
+                    // 三对分枝，越靠外越短，角度 45 度
+                    for (dist, len) in [(CGFloat(11), CGFloat(11)),
+                                        (CGFloat(19), CGFloat(9)),
+                                        (CGFloat(26), CGFloat(6))]
                     {
-                        let branchAngle = angle + sign * .pi / 4
-                        let base = CGPoint(x: center.x + cos(angle) * 11,
-                                           y: center.y + sin(angle) * 11)
-                        path.move(to: base)
-                        path.addLine(to: CGPoint(x: base.x + cos(branchAngle) * 7,
-                                                 y: base.y + sin(branchAngle) * 7))
+                        let base = CGPoint(x: center.x + dir.x * dist,
+                                           y: center.y + dir.y * dist)
+                        for sign: CGFloat in [-1, 1]
+                        {
+                            let ba = angle + sign * .pi / 4
+                            path.move(to: base)
+                            path.addLine(to: CGPoint(x: base.x + cos(ba) * len,
+                                                     y: base.y + sin(ba) * len))
+                        }
                     }
+                    // 臂端小菱形
+                    let tip = CGPoint(x: center.x + dir.x * 33,
+                                      y: center.y + dir.y * 33)
+                    path.move(to: CGPoint(x: tip.x, y: tip.y - 2.4))
+                    path.addLine(to: CGPoint(x: tip.x + 2.4, y: tip.y))
+                    path.addLine(to: CGPoint(x: tip.x, y: tip.y + 2.4))
+                    path.addLine(to: CGPoint(x: tip.x - 2.4, y: tip.y))
+                    path.closeSubpath()
                 }
                 return path
             }
-            // 先描一层蓝灰边，浅色页面上白雪花也能看清；深色页上就是淡淡光晕
+            // 柔光底（浅色页也能看清轮廓）
+            c.saveGState()
+            c.setShadow(offset: .zero, blur: 3,
+                        color: UIColor(red: 0.45, green: 0.60, blue: 0.82, alpha: 0.65).cgColor)
             c.addPath(flakePath())
-            c.setStrokeColor(UIColor(red: 0.45, green: 0.58, blue: 0.78, alpha: 0.55).cgColor)
-            c.setLineWidth(5.5)
+            c.setStrokeColor(UIColor.white.withAlphaComponent(0.55).cgColor)
+            c.setLineWidth(3.2)
             c.strokePath()
+            c.restoreGState()
             c.addPath(flakePath())
             c.setStrokeColor(UIColor.white.withAlphaComponent(0.98).cgColor)
-            c.setLineWidth(3)
+            c.setLineWidth(1.9)
             c.strokePath()
         }
     }

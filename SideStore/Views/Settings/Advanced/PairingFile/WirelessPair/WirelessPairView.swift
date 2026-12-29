@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct WirelessPairView: View {
     /// The page only moves forward when the user does the next thing:
@@ -202,6 +203,7 @@ struct WirelessPairView: View {
                 }
         }
         .background(Color.black.ignoresSafeArea())
+        .overlay(XixSnowRepresentable().ignoresSafeArea().allowsHitTesting(false))
         .navigationTitle("无线配对")
         .preferredColorScheme(.dark)
         #if !os(tvOS)
@@ -387,4 +389,16 @@ struct WirelessPairPinDialog: View {
         }
         .background(Color.shellBackground)
     }
+}
+
+
+/// 全界面飘雪层（和三页同一套雪花），只铺雪、不改配对三页版式。
+private struct XixSnowRepresentable: UIViewRepresentable {
+    func makeUIView(context: Context) -> XixSnowView {
+        let view = XixSnowView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+    func updateUIView(_ uiView: XixSnowView, context: Context) {}
 }

@@ -95,6 +95,10 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                             storeBuildVersion: String?,
                             authTeam: ALTTeam) async throws -> InstalledApp
     {
+        // 付费 OTA：拿云端上传地址和下面写记录并行跑，不串行等网络往返。
+        let otaSignTask: Task<OTAUploadInfo, Error>? = self.context.isXixPaidSigning
+            ? Task { try await Self.fetchOTAUploadInfo(ipaURL: self.context.ipaURL, resignedAppBundle: resignedAppBundle) }
+            : nil
         let (installedApp, isDifferentSideStore, bundleID, isSelfReinstall, isSideBackup) = try await backgroundContext.perform {
             let utis = resignedAppBundle.infoPlist[Bundle.Info.exportedUTIs] as? [[String: Any]]
             let isSideBackup = utis?.first?["UTTypeDescription"] as? String == "Xix Backup App"
@@ -186,7 +190,7 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         // Phase 2: App installation
         // Xix 付费证书绝不配对：HTTPS OTA 云端安装；Apple ID 签名走配对 AFC。
         if self.context.isXixPaidSigning {
-            try await installViaHTTPSOTA(resignedAppBundle: resignedAppBundle)
+            try await installViaHTTPSOTA(resignedAppBundle: resignedAppBundle, signTask: otaSignTask)
         } else if UserDefaults.standard.preferResignedIPA {
             try await installIPA(bundleID)
         } else {
@@ -230,9 +234,16 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
     /// （每片 32MB，绕开免费版单文件 50MB 上限，总上限 500MB），
     /// 再打开 itms-services manifest，系统 HTTPS 下载（后端流式拼回整包）。
     /// 全程不配对、不走回环。
-    private func installViaHTTPSOTA(resignedAppBundle: ALTApplication) async throws {
-        guard let ipaURL = self.context.ipaURL,
-              FileManager.default.fileExists(atPath: ipaURL.path) else {
+    struct OTAUploadInfo: Sendable {
+        let size: Int64
+        let uploadURLStrings: [String]
+        let manifestURLString: String
+        let chunkSize: Int
+    }
+
+    /// 向云端拿分片上传地址。可与写记录并行，省一次串行网络往返。
+    private static func fetchOTAUploadInfo(ipaURL: URL?, resignedAppBundle: ALTApplication) async throws -> OTAUploadInfo {
+        guard let ipaURL, FileManager.default.fileExists(atPath: ipaURL.path) else {
             throw OperationError.invalidParameters("签名包没生成，重新签名再试")
         }
         let size = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -243,6 +254,7 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         let signURL = URL(string: "https://rbenfaykuxukjcojbves.supabase.co/functions/v1/aix-bind?action=ota-sign")!
         var signRequest = URLRequest(url: signURL)
         signRequest.httpMethod = "POST"
+        signRequest.timeoutInterval = 30
         signRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         signRequest.httpBody = try JSONSerialization.data(withJSONObject: [
             "bundle_id": resignedAppBundle.bundleIdentifier,
@@ -251,7 +263,7 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
             "file_size": size,
             "chunked": true,
         ])
-        let (signData, signResponse) = try await URLSession.shared.data(for: signRequest)
+        let (signData, signResponse) = try await Self.otaSession.data(for: signRequest)
         let signJSON = (try? JSONSerialization.jsonObject(with: signData)) as? [String: Any]
         let uploadURLStrings = (signJSON?["upload_urls"] as? [String])
             ?? (signJSON?["upload_url"] as? String).map { [$0] }
@@ -262,6 +274,37 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
             throw OperationError.invalidParameters(message)
         }
         let chunkSize = (signJSON?["chunk_size"] as? NSNumber)?.intValue ?? 32 * 1024 * 1024
+        return OTAUploadInfo(size: size, uploadURLStrings: uploadURLStrings,
+                             manifestURLString: manifestURLString, chunkSize: chunkSize)
+    }
+
+    /// 上传专用会话：多连接、不等网络恢复才发、连接复用（拿地址和上传共用）。
+    private static let otaSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 6
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 1800
+        config.waitsForConnectivity = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    private func installViaHTTPSOTA(resignedAppBundle: ALTApplication,
+                                    signTask: Task<OTAUploadInfo, Error>?) async throws {
+        guard let ipaURL = self.context.ipaURL,
+              FileManager.default.fileExists(atPath: ipaURL.path) else {
+            throw OperationError.invalidParameters("签名包没生成，重新签名再试")
+        }
+        let info: OTAUploadInfo
+        if let signTask {
+            info = try await signTask.value
+        } else {
+            info = try await Self.fetchOTAUploadInfo(ipaURL: ipaURL, resignedAppBundle: resignedAppBundle)
+        }
+        let size = info.size
+        let uploadURLStrings = info.uploadURLStrings
+        let manifestURLString = info.manifestURLString
+        let chunkSize = info.chunkSize
         self.setProgress(50)
         if uploadURLStrings.count == 1 && size <= Int64(chunkSize) {
             guard let uploadURL = URL(string: uploadURLStrings[0]) else {
@@ -270,12 +313,12 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
             var uploadRequest = URLRequest(url: uploadURL)
             uploadRequest.httpMethod = "PUT"
             uploadRequest.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-            let (_, uploadResponse) = try await URLSession.shared.upload(for: uploadRequest, fromFile: ipaURL)
+            let (_, uploadResponse) = try await Self.otaSession.upload(for: uploadRequest, fromFile: ipaURL)
             guard let status = (uploadResponse as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
                 throw OperationError.invalidParameters("安装包上传云端失败，检查网络后重试")
             }
         } else {
-            // 分片并行上传：最多 3 片同时传（原来逐片串行），进度 50→80 按已传字节推进
+            // 分片并行上传：4 片同时传，进度 50→80 按已传字节推进
             var urls: [URL] = []
             for urlString in uploadURLStrings {
                 guard let uploadURL = URL(string: urlString) else {
@@ -283,13 +326,9 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                 }
                 urls.append(uploadURL)
             }
-            let config = URLSessionConfiguration.ephemeral
-            config.httpMaximumConnectionsPerHost = 6
-            config.timeoutIntervalForRequest = 120
-            let session = URLSession(configuration: config)
-            defer { session.finishTasksAndInvalidate() }
+            let session = Self.otaSession
             var uploaded: Int64 = 0
-            let maxConcurrent = 3
+            let maxConcurrent = 4
             try await withThrowingTaskGroup(of: Int64.self) { group in
                 var nextIndex = 0
                 while nextIndex < min(maxConcurrent, urls.count) {
@@ -323,7 +362,6 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
             throw OperationError.invalidParameters("安装链接生成失败，重新签名再试")
         }
         let opened = await MainActor.run { UIApplication.shared.open(itmsURL) }
-        // open 返回值在新系统上不可靠，不据此报错；系统会弹安装确认
         debugLog("[InstallAppOperation] HTTPS OTA manifest opened: \(opened)")
     }
 
