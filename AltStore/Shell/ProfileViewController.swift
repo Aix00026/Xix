@@ -57,6 +57,26 @@ final class ProfileViewController: UIViewController
     private enum AboutRow: Int, CaseIterable { case about }
 
     private var storageSizeText: String?
+
+    /// 自绘大标题「我的」：系统大标题在真机上没显示出来，改表头大字，
+    /// 上滑时淡出、导航栏居中小标题淡入（照参考视频的样子）。
+    private let largeTitleLabel: UILabel = {
+        let label = UILabel()
+        label.text = NSLocalizedString("Me", comment: "")
+        label.font = ShellTheme.largeTitleFont
+        label.textColor = ShellTheme.primaryText
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
+
+    private let smallTitleLabel: UILabel = {
+        let label = UILabel()
+        label.text = NSLocalizedString("Me", comment: "")
+        label.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        label.textColor = ShellTheme.primaryText
+        label.alpha = 0
+        return label
+    }()
     private var cancellables = Set<AnyCancellable>()
 
     private lazy var tableView: UITableView = {
@@ -76,8 +96,9 @@ final class ProfileViewController: UIViewController
         super.viewDidLoad()
         view.backgroundColor = ShellTheme.background
 
-        navigationItem.title = NSLocalizedString("Me", comment: "")
-        navigationItem.largeTitleDisplayMode = .always
+        navigationItem.title = nil
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.titleView = smallTitleLabel
         navigationItem.backButtonDisplayMode = .minimal
 
         view.addSubview(tableView)
@@ -89,11 +110,21 @@ final class ProfileViewController: UIViewController
         tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
 
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+
+        // 表头大标题：左对齐大字「我的」，下拉刷新时跟着一起下来
+        let headerView = UIView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 62))
+        headerView.backgroundColor = .clear
+        headerView.addSubview(largeTitleLabel)
+        NSLayoutConstraint.activate([
+            largeTitleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 20),
+            largeTitleLabel.bottomAnchor.constraint(equalTo: headerView.bottomAnchor, constant: -6),
+        ])
+        tableView.tableHeaderView = headerView
 
         let refreshControl = UIRefreshControl()
         refreshControl.tintColor = ShellTheme.secondaryText
@@ -296,6 +327,14 @@ final class ProfileViewController: UIViewController
 
 extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
 {
+    /// 上滑收起大标题：大字淡出，导航栏居中小标题淡入；下拉回到顶部恢复大字
+    func scrollViewDidScroll(_ scrollView: UIScrollView)
+    {
+        let progress = min(max((scrollView.contentOffset.y - 6) / 40, 0), 1)
+        largeTitleLabel.alpha = 1 - progress
+        smallTitleLabel.alpha = progress
+    }
+
     func numberOfSections(in tableView: UITableView) -> Int
     {
         return Section.allCases.count
