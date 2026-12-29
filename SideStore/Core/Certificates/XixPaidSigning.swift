@@ -29,6 +29,12 @@
 
 import Foundation
 import SideSign
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
 
 enum XixPaidSigning
 {
@@ -202,14 +208,104 @@ extension InstallAppOperationContext
 
 
 /// 付费 OTA 打开系统安装确认后，系统没有把用户点「安装」还是「取消」
-/// 回报给 Xix。记录切换先挂起，用户回 Xix 确认桌面真装好后才激活，
-/// 避免取消安装时把桌面旧应用的记录停用、新应用记录假激活。
+/// 回报给 Xix。记录切换先挂起，由自动检测确认桌面真装好后才激活，
+/// 不再弹「桌面装好了吗」让用户选；取消/失败时检测不到，保留旧记录。
 struct XixPendingPaidInstall: Codable
 {
     let originalBundleIdentifier: String
     let resignedBundleIdentifier: String
     let appName: String
     let createdAt: Date
+    /// 打开系统安装确认前，该 resigned ID 是否已在桌面（固定 ID 冲突时为旧应用）。
+    /// 旧版本挂起记录没有此字段，为 nil。
+    var baselineInstalled: Bool? = nil
+    /// 安装前桌面上占着该 ID 的应用名（固定 ID 冲突时区分新旧应用）。
+    var baselineOccupantName: String? = nil
+}
+
+/// 桌面安装状态真检测（不靠猜、不问用户）：
+/// 1. LSApplicationWorkspace.applicationIsInstalled（系统按包名查）；
+/// 2. 重签时注入的唯一导出 UTI 是否已被系统声明（底座删已卸载应用同款判定）；
+/// 3. 重签时注入的唯一 URL scheme（sidestore-<resignedID>）canOpenURL。
+/// 任一为真即桌面真有该包名应用。固定 ID 冲突时包名相同，
+/// 再用 LSApplicationProxy 的桌面显示名区分占位的是新应用还是旧应用。
+enum XixInstallDetector
+{
+    struct Snapshot
+    {
+        let isInstalled: Bool
+        let occupantName: String?
+    }
+
+    static func snapshot(resignedBundleIdentifier: String) -> Snapshot
+    {
+        Snapshot(isInstalled: isInstalled(resignedBundleIdentifier: resignedBundleIdentifier),
+                 occupantName: occupantName(resignedBundleIdentifier: resignedBundleIdentifier))
+    }
+
+    static func isInstalled(resignedBundleIdentifier: String) -> Bool
+    {
+        if workspaceIsInstalled(resignedBundleIdentifier) { return true }
+        #if canImport(UniformTypeIdentifiers)
+        if UTType(InstalledApp.installedAppUTI(forBundleIdentifier: resignedBundleIdentifier))?.isDeclared == true {
+            return true
+        }
+        #endif
+        #if canImport(UIKit)
+        if let url = URL(string: "sidestore-" + resignedBundleIdentifier + "://"),
+           UIApplication.shared.canOpenURL(url) {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    /// 待确认安装是否已被检测为真装好。
+    static func isDetectedInstalled(_ pending: XixPendingPaidInstall) -> Bool
+    {
+        let now = snapshot(resignedBundleIdentifier: pending.resignedBundleIdentifier)
+        guard now.isInstalled else { return false }
+        if pending.baselineInstalled == false {
+            // 安装前桌面没有这个包名，现在有了，就是这次装上的。
+            return true
+        }
+        if let occupant = now.occupantName, !occupant.isEmpty {
+            // 固定 ID：桌面占位应用名已变成新应用，才算装好；
+            // 还是旧应用名说明用户取消了或还没装完，继续等。
+            return occupant == pending.appName
+        }
+        // 拿不到占位名：旧版本挂起记录（无基线）且包名已在桌面，
+        // 按已装好处理，避免记录永远挂起不显示。
+        return pending.baselineInstalled == nil
+    }
+
+    private static func workspaceIsInstalled(_ bundleIdentifier: String) -> Bool
+    {
+        guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type,
+              let workspace = workspaceClass.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject,
+              workspace.responds(to: NSSelectorFromString("applicationIsInstalled:"))
+        else { return false }
+        let result = workspace.perform(NSSelectorFromString("applicationIsInstalled:"),
+                                       with: bundleIdentifier)?.takeUnretainedValue()
+        return (result as? NSNumber)?.boolValue ?? false
+    }
+
+    private static func occupantName(resignedBundleIdentifier: String) -> String?
+    {
+        guard let proxyClass = NSClassFromString("LSApplicationProxy") as? NSObject.Type,
+              proxyClass.responds(to: NSSelectorFromString("applicationProxyForIdentifier:")),
+              let proxy = proxyClass.perform(NSSelectorFromString("applicationProxyForIdentifier:"),
+                                             with: resignedBundleIdentifier)?.takeUnretainedValue() as? NSObject
+        else { return nil }
+        for selector in ["localizedName", "itemName", "bundleDisplayName"] {
+            if proxy.responds(to: NSSelectorFromString(selector)),
+               let name = proxy.perform(NSSelectorFromString(selector))?.takeUnretainedValue() as? String,
+               !name.isEmpty {
+                return name
+            }
+        }
+        return nil
+    }
 }
 
 extension XixPaidSigning

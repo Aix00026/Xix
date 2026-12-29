@@ -43,7 +43,7 @@ final class AppsViewController: UIViewController
     /// 正在安装的原 IPA（待安装项）：付费签名会改包名，进度通知带的是改后包名，
     /// 弹窗按改后包名查不到原应用时，用这里的原名称/版本/图标显示（只影响显示）。
     private var pendingInstallDisplayItem: PendingIPA?
-    private var isShowingPendingPaidInstall = false
+    private var pendingPaidInstallTimer: Timer?
 
     private let iconCache = NSCache<NSString, UIImage>()
     private let backgroundGradientLayer = CAGradientLayer()
@@ -248,7 +248,7 @@ final class AppsViewController: UIViewController
             self, selector: #selector(applyTheme),
             name: ShellTheme.accentDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(
-            self, selector: #selector(promptPendingPaidInstallIfNeeded),
+            self, selector: #selector(checkPendingPaidInstalls),
             name: UIApplication.didBecomeActiveNotification, object: nil)
 
         let refreshControl = UIRefreshControl()
@@ -286,89 +286,79 @@ final class AppsViewController: UIViewController
         // (e.g. a background refresh) so the popup shows them on return.
         recomputeInFlight()
         syncProgressPopup()
-        promptPendingPaidInstallIfNeeded()
+        checkPendingPaidInstalls()
     }
 
-    /// 付费 OTA 系统不回报安装结果：回 Xix 后问用户桌面真装好没有，
-    /// 确认后才激活新记录并停用同固定 ID 的旧记录；没装就保留旧记录。
-    /// 这是修 Coda/wloc 桌面与已安装记录不一致的关键一步。
-    @objc private func promptPendingPaidInstallIfNeeded()
+    /// 付费 OTA 系统不回报安装结果：自动检测桌面真装好没有，
+    /// 检测到才激活新记录并停用同固定 ID 的旧记录；没检测到就
+    /// 每 3 秒轮询等待（大包下载慢），不弹「桌面装好了吗」让用户选。
+    /// 超过 30 分钟仍检测不到，按取消/安装失败处理：清掉挂起记录、
+    /// 保留旧记录，同样不打扰用户。
+    @objc private func checkPendingPaidInstalls()
     {
-        guard !isShowingPendingPaidInstall,
-              view.window != nil,
-              presentedViewController == nil,
+        let pendings = XixPaidSigning.pendingPaidInstalls
+        guard !pendings.isEmpty else {
+            pendingPaidInstallTimer?.invalidate()
+            pendingPaidInstallTimer = nil
+            return
+        }
+        if pendingPaidInstallTimer == nil {
+            let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+                self?.checkPendingPaidInstalls()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            pendingPaidInstallTimer = timer
+        }
+        guard view.window != nil,
               progressPopup == nil,
-              inFlightBundleIDs.isEmpty,
-              let pending = XixPaidSigning.pendingPaidInstalls.first,
-              Date().timeIntervalSince(pending.createdAt) >= 8
+              inFlightBundleIDs.isEmpty
         else { return }
 
         let context = DatabaseManager.shared.viewContext
-        let predicate = NSPredicate(
-            format: "%K == %@",
-            #keyPath(InstalledApp.bundleIdentifier), pending.originalBundleIdentifier
-        )
-        guard let app = InstalledApp.all(satisfying: predicate, in: context).first else {
-            XixPaidSigning.removePendingPaidInstall(
-                originalBundleIdentifier: pending.originalBundleIdentifier)
-            return
-        }
-        let conflictPredicate = NSPredicate(
-            format: "%K == %@ AND %K == YES",
-            #keyPath(InstalledApp.resignedBundleIdentifier), pending.resignedBundleIdentifier,
-            #keyPath(InstalledApp.isActive)
-        )
-        let conflict = InstalledApp.all(satisfying: conflictPredicate, in: context)
-            .first {
-                $0.bundleIdentifier != pending.originalBundleIdentifier
-                    && $0.bundleIdentifier != StoreApp.altstoreAppID
+        var didActivate = false
+        for pending in pendings
+        {
+            let predicate = NSPredicate(
+                format: "%K == %@",
+                #keyPath(InstalledApp.bundleIdentifier), pending.originalBundleIdentifier
+            )
+            guard let app = InstalledApp.all(satisfying: predicate, in: context).first else {
+                XixPaidSigning.removePendingPaidInstall(
+                    originalBundleIdentifier: pending.originalBundleIdentifier)
+                continue
             }
-
-        isShowingPendingPaidInstall = true
-        let message: String
-        if let conflict {
-            message = "桌面上现在是「\(pending.appName)」吗？点「装好了」后，已安装记录会从「\(conflict.name)」换成「\(pending.appName)」；如果没装或取消了，点「没装」保留「\(conflict.name)」。"
-        } else {
-            message = "桌面上现在有「\(pending.appName)」吗？装好了点「装好了」，已安装里才会显示它；没装或取消了点「没装」。"
-        }
-        let alert = UIAlertController(
-            title: "桌面装好了吗？",
-            message: message,
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "装好了", style: .default) { [weak self] _ in
-            guard let self else { return }
-            self.isShowingPendingPaidInstall = false
-            app.isActive = true
-            app.refreshedDate = Date()
-            for other in InstalledApp.all(satisfying: conflictPredicate, in: context)
-            where other.bundleIdentifier != pending.originalBundleIdentifier
-                && other.bundleIdentifier != StoreApp.altstoreAppID {
-                other.isActive = false
+            if XixInstallDetector.isDetectedInstalled(pending) {
+                app.isActive = true
+                app.refreshedDate = Date()
+                let conflictPredicate = NSPredicate(
+                    format: "%K == %@ AND %K == YES",
+                    #keyPath(InstalledApp.resignedBundleIdentifier), pending.resignedBundleIdentifier,
+                    #keyPath(InstalledApp.isActive)
+                )
+                for other in InstalledApp.all(satisfying: conflictPredicate, in: context)
+                where other.bundleIdentifier != pending.originalBundleIdentifier
+                    && other.bundleIdentifier != StoreApp.altstoreAppID {
+                    other.isActive = false
+                }
+                XixPaidSigning.removePendingPaidInstall(
+                    originalBundleIdentifier: pending.originalBundleIdentifier)
+                didActivate = true
+            } else if Date().timeIntervalSince(pending.createdAt) > 30 * 60 {
+                XixPaidSigning.removePendingPaidInstall(
+                    originalBundleIdentifier: pending.originalBundleIdentifier)
             }
+        }
+        if didActivate {
             try? context.save()
-            XixPaidSigning.removePendingPaidInstall(
-                originalBundleIdentifier: pending.originalBundleIdentifier)
-            try? self.fetchedResultsController.performFetch()
-            self.tableView.reloadData()
-            self.updateCounts()
-            self.selectTab(.installed)
-            self.promptPendingPaidInstallIfNeeded()
-        })
-        alert.addAction(UIAlertAction(title: "还在安装", style: .default) { [weak self] _ in
-            self?.isShowingPendingPaidInstall = false
-        })
-        alert.addAction(UIAlertAction(title: "没装", style: .cancel) { [weak self] _ in
-            guard let self else { return }
-            self.isShowingPendingPaidInstall = false
-            XixPaidSigning.removePendingPaidInstall(
-                originalBundleIdentifier: pending.originalBundleIdentifier)
-            try? self.fetchedResultsController.performFetch()
-            self.tableView.reloadData()
-            self.updateCounts()
-            self.promptPendingPaidInstallIfNeeded()
-        })
-        present(alert, animated: true)
+            try? fetchedResultsController.performFetch()
+            tableView.reloadData()
+            updateCounts()
+            selectTab(.installed)
+        }
+        if XixPaidSigning.pendingPaidInstalls.isEmpty {
+            pendingPaidInstallTimer?.invalidate()
+            pendingPaidInstallTimer = nil
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool)
@@ -456,6 +446,8 @@ final class AppsViewController: UIViewController
                 self.tableView.reloadData()
             }
             self.syncProgressPopup()
+            // 付费 OTA 挂起记录可能刚写入：启动自动检测轮询。
+            self.checkPendingPaidInstalls()
         }
     }
 
