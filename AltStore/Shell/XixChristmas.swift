@@ -164,6 +164,70 @@ final class XixChristmasHeaderView: UIView
         circle.lineWidth = 1.6
         circle.stroke()
     }
+
+    // 球内雪屋（drawCrystalBall 用，头图自绘删除时误删，一并补回）
+    func drawHouse(_ c: CGContext, x: CGFloat, groundY: CGFloat,
+                   width: CGFloat, height: CGFloat)
+    {
+        let bodyHeight = height * 0.62
+        let body = CGRect(x: x, y: groundY - bodyHeight, width: width, height: bodyHeight)
+        UIColor(red: 0.55, green: 0.36, blue: 0.22, alpha: 1).setFill()
+        UIBezierPath(roundedRect: body, cornerRadius: width * 0.06).fill()
+        // 雪顶
+        let roof = UIBezierPath()
+        roof.move(to: CGPoint(x: x - width * 0.08, y: groundY - bodyHeight))
+        roof.addLine(to: CGPoint(x: x + width / 2, y: groundY - height))
+        roof.addLine(to: CGPoint(x: x + width * 1.08, y: groundY - bodyHeight))
+        roof.close()
+        UIColor.white.setFill()
+        roof.fill()
+        // 暖窗
+        UIColor(red: 1.0, green: 0.80, blue: 0.42, alpha: 1).setFill()
+        UIBezierPath(roundedRect: CGRect(x: x + width * 0.14, y: groundY - bodyHeight * 0.72,
+                                         width: width * 0.24, height: bodyHeight * 0.34),
+                     cornerRadius: 2).fill()
+        UIBezierPath(roundedRect: CGRect(x: x + width * 0.62, y: groundY - bodyHeight * 0.72,
+                                         width: width * 0.24, height: bodyHeight * 0.34),
+                     cornerRadius: 2).fill()
+        // 门
+        UIColor(red: 0.35, green: 0.20, blue: 0.12, alpha: 1).setFill()
+        UIBezierPath(roundedRect: CGRect(x: x + width * 0.40, y: groundY - bodyHeight * 0.52,
+                                         width: width * 0.20, height: bodyHeight * 0.52),
+                     cornerRadius: 2).fill()
+    }
+
+    // 球内圣诞树（drawCrystalBall 用）
+    func drawPine(_ c: CGContext, centerX: CGFloat, groundY: CGFloat,
+                  height: CGFloat, color: UIColor)
+    {
+        // 树干
+        UIColor(red: 0.40, green: 0.26, blue: 0.15, alpha: 1).setFill()
+        UIBezierPath(rect: CGRect(x: centerX - height * 0.045, y: groundY - height * 0.14,
+                                  width: height * 0.09, height: height * 0.14)).fill()
+        // 三层树冠
+        color.setFill()
+        for i in 0..<3
+        {
+            let layerH = height * 0.42
+            let topY = groundY - height + CGFloat(i) * height * 0.26
+            let halfW = height * (0.20 + CGFloat(i) * 0.09)
+            let tri = UIBezierPath()
+            tri.move(to: CGPoint(x: centerX, y: topY))
+            tri.addLine(to: CGPoint(x: centerX - halfW, y: topY + layerH))
+            tri.addLine(to: CGPoint(x: centerX + halfW, y: topY + layerH))
+            tri.close()
+            tri.fill()
+        }
+        // 彩灯
+        let lights: [UIColor] = [.systemRed, .systemYellow, .systemBlue, .systemOrange]
+        for (i, light) in lights.enumerated()
+        {
+            light.setFill()
+            let lx = centerX + (i % 2 == 0 ? -1 : 1) * height * (0.10 + CGFloat(i) * 0.03)
+            let ly = groundY - height * (0.68 - CGFloat(i) * 0.15)
+            UIBezierPath(ovalIn: CGRect(x: lx - 2, y: ly - 2, width: 4, height: 4)).fill()
+        }
+    }
 }
 
 // MARK: - 抽奖客户端
