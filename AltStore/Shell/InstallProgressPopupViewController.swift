@@ -136,6 +136,24 @@ final class InstallProgressPopupViewController: UIViewController
         return stack
     }()
 
+    private let titleLabel: UILabel = {
+        let label = UILabel()
+        label.text = "正在安装"
+        label.font = .systemFont(ofSize: 22, weight: .bold)
+        label.textColor = ShellTheme.primaryText
+        return label
+    }()
+
+    private let spinner: UIActivityIndicatorView = {
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.startAnimating()
+        return spinner
+    }()
+
+    private var segmentBars: [UIView] = []
+    private var startedAt = Date()
+    private var elapsedTimer: Timer?
+
     private let stageLabel: UILabel = {
         let label = UILabel()
         label.font = UIFont.systemFont(ofSize: 15, weight: .regular)
@@ -173,8 +191,13 @@ final class InstallProgressPopupViewController: UIViewController
         self.operationKind = kind
         self.stepModel = InstallProgressStepModel(kind: kind)
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .overFullScreen
-        modalTransitionStyle = .crossDissolve
+        modalPresentationStyle = .pageSheet
+        if let sheet = sheetPresentationController
+        {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 28
+        }
         isModalInPresentation = true
 
         // Labels are set in viewDidLoad; stash the display values until
@@ -199,8 +222,19 @@ final class InstallProgressPopupViewController: UIViewController
     {
         super.viewDidLoad()
         view.backgroundColor = .clear
-
-        view.addSubview(dimView)
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *) { effect = UIGlassEffect(style: .regular) }
+        else { effect = UIBlurEffect(style: .systemMaterial) }
+        let glass = UIVisualEffectView(effect: effect)
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(glass)
+        NSLayoutConstraint.activate([
+            glass.topAnchor.constraint(equalTo: view.topAnchor),
+            glass.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            glass.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        cardView.backgroundColor = .clear
         view.addSubview(cardView)
 
         let textStack = UIStackView(arrangedSubviews: [nameLabel, subtitleLabel])
@@ -217,22 +251,31 @@ final class InstallProgressPopupViewController: UIViewController
         progressStack.spacing = 8
         progressStack.alignment = .center
 
-        let contentStack = UIStackView(arrangedSubviews: [headerStack, progressStack, stepsStackView, stageLabel, cancelButton])
+        segmentBars = (0..<5).map { _ in
+            let bar = UIView()
+            bar.backgroundColor = ShellTheme.separator
+            bar.layer.cornerRadius = 3
+            bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
+            return bar
+        }
+        let segmentStack = UIStackView(arrangedSubviews: segmentBars)
+        segmentStack.axis = .horizontal
+        segmentStack.spacing = 6
+        segmentStack.distribution = .fillEqually
+        let stageRow = UIStackView(arrangedSubviews: [spinner, stageLabel])
+        stageRow.axis = .horizontal
+        stageRow.spacing = 10
+        stageRow.alignment = .center
+        let contentStack = UIStackView(arrangedSubviews: [titleLabel, headerStack, stageRow, segmentStack, progressStack, stepsStackView, cancelButton])
         contentStack.axis = .vertical
         contentStack.spacing = 16
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         cardView.addSubview(contentStack)
 
         NSLayoutConstraint.activate([
-            dimView.topAnchor.constraint(equalTo: view.topAnchor),
-            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-
-            cardView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            cardView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            cardView.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, multiplier: 0.86),
-            cardView.widthAnchor.constraint(lessThanOrEqualToConstant: 340),
+            cardView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            cardView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            cardView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
             contentStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 20),
             contentStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 20),
@@ -259,6 +302,7 @@ final class InstallProgressPopupViewController: UIViewController
     {
         fractionObservation?.invalidate()
         stageObservation?.invalidate()
+        elapsedTimer?.invalidate()
     }
 
     /// The popup sits over a dark dimming scrim, so the status bar stays
@@ -302,6 +346,12 @@ final class InstallProgressPopupViewController: UIViewController
         stepModel = InstallProgressStepModel(kind: operationKind)
         stepModel.observeStageDescription(progress.localizedDescription)
 
+        startedAt = Date()
+        elapsedTimer?.invalidate()
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, self.progress.fractionCompleted < 1.0 else { return }
+            if (self.progress.localizedDescription ?? "").isEmpty { self.updateStage() }
+        }
         self.progress = progress
         progressView.progress = Float(progress.fractionCompleted)
         progressView.observedProgress = progress
@@ -333,7 +383,23 @@ final class InstallProgressPopupViewController: UIViewController
 
     private func updatePercentage()
     {
-        percentageLabel.text = String(format: "%d%%", Int(progress.fractionCompleted * 100))
+        let fraction = progress.fractionCompleted
+        percentageLabel.text = String(format: "%d%%", Int(fraction * 100))
+        UIView.animate(withDuration: 0.35) {
+            for (index, bar) in self.segmentBars.enumerated()
+            {
+                let filled = fraction * 5 > Double(index)
+                bar.backgroundColor = filled ? .systemGreen : ShellTheme.separator
+            }
+        }
+        if fraction >= 1.0
+        {
+            titleLabel.text = "签名完成"
+            spinner.stopAnimating()
+            stageLabel.text = "签名并安装成功"
+            cancelButton.setTitle("完成", for: .normal)
+            cancelButton.isEnabled = true
+        }
     }
 
     /// Refreshes the checklist from the observed stages and the weighted
@@ -367,13 +433,10 @@ final class InstallProgressPopupViewController: UIViewController
             stageLabel.text = description
             return
         }
-        switch operationKind
-        {
-        case .install:
-            stageLabel.text = NSLocalizedString("Installing…", comment: "")
-        case .refresh:
-            stageLabel.text = NSLocalizedString("Refreshing…", comment: "")
-        }
+        let elapsed = Int(Date().timeIntervalSince(startedAt))
+        stageLabel.text = operationKind == .install
+            ? "等待安装 · 已等待 \(elapsed / 60):\(String(format: "%02d", elapsed % 60))"
+            : "正在续签 · 已等待 \(elapsed / 60):\(String(format: "%02d", elapsed % 60))"
     }
 
     // MARK: - Cancel
@@ -384,6 +447,11 @@ final class InstallProgressPopupViewController: UIViewController
         // whose cancellation handlers mark their operations cancelled; the
         // engine unwinds at the next step boundary and clears the progress,
         // which dismisses this popup via the coordinator.
+        if progress.fractionCompleted >= 1.0
+        {
+            dismiss(animated: true)
+            return
+        }
         progress.cancel()
         cancelButton.isEnabled = false
         cancelButton.setTitle(NSLocalizedString("Cancelling…", comment: ""), for: .normal)
@@ -392,7 +460,7 @@ final class InstallProgressPopupViewController: UIViewController
     private func resetCancelButton()
     {
         cancelButton.isEnabled = true
-        cancelButton.setTitle(NSLocalizedString("Cancel", comment: ""), for: .normal)
+        cancelButton.setTitle("关闭", for: .normal)
     }
 }
 

@@ -852,14 +852,7 @@ final class AppsViewController: UIViewController
             }
             self.installIPA(url: customizedURL ?? PendingIPAStore.shared.ipaURL(for: item), item: item)
         }
-        sheet.modalPresentationStyle = .pageSheet
-        if let presentation = sheet.sheetPresentationController
-        {
-            presentation.detents = [.large()]
-            presentation.prefersGrabberVisible = true
-            presentation.preferredCornerRadius = 28
-        }
-        present(sheet, animated: true)
+        presentXixGlassSheet(sheet, detents: [.large()])
     }
 
     private func installIPA(url ipaURL: URL, item: PendingIPA)
@@ -1283,27 +1276,47 @@ private final class SegmentedTabsView: UIView
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = UIStackView(arrangedSubviews: [pendingButton, installedButton])
-        stack.axis = .horizontal
-        stack.distribution = .fillEqually
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        // 分组行卡片（点行进子半屏改），流程与参考一致、文案自家
+        nameValueLabel.text = item.name
+        iconValueLabel.text = "使用原图"
+        identityValueLabel.text = "请选择"
+        bundleValueLabel.text = item.bundleIdentifier
+        memoryValueLabel.text = memorySegmented.selectedSegmentIndex == 0 ? "自动" : "关闭"
+        pluginValueLabel.text = "0 个"
+        let headerName = UILabel()
+        headerName.text = item.name
+        headerName.font = .systemFont(ofSize: 20, weight: .bold)
+        headerName.textColor = ShellTheme.primaryText
+        let headerSub = UILabel()
+        headerSub.text = "v\(item.version) · \(AppsViewController.formattedSize(PendingIPAStore.shared.fileSize(for: item)))"
+        headerSub.font = .systemFont(ofSize: 14)
+        headerSub.textColor = ShellTheme.secondaryText
+        let headerText = UIStackView(arrangedSubviews: [headerName, headerSub])
+        headerText.axis = .vertical
+        headerText.spacing = 3
+        let headerRow = UIStackView(arrangedSubviews: [iconView, headerText])
+        headerRow.axis = .horizontal
+        headerRow.spacing = 14
+        headerRow.alignment = .center
 
-        addSubview(stack)
-        addSubview(underlineView)
-
-        underlineLeadingConstraint = underlineView.leadingAnchor.constraint(equalTo: leadingAnchor)
-        underlineWidthConstraint = underlineView.widthAnchor.constraint(equalToConstant: 0)
-
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-
-            underlineView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-            underlineView.heightAnchor.constraint(equalToConstant: 4),
-            underlineLeadingConstraint,
-            underlineWidthConstraint,
+        let statusValue = UILabel()
+        statusValue.text = "待签名"
+        let rowsCard = Self.makeRowsCard(rows: [
+            Self.makeRow(title: "状态", valueLabel: statusValue, chevron: false, target: nil, action: nil),
+            Self.makeRow(title: "App 名称", valueLabel: nameValueLabel, chevron: true, target: self, action: #selector(editNameTapped)),
+            Self.makeRow(title: "App 图标", valueLabel: iconValueLabel, chevron: true, target: self, action: #selector(editIconTapped)),
+            Self.makeRow(title: "签名身份", valueLabel: identityValueLabel, chevron: true, target: self, action: #selector(editIdentityTapped)),
+            Self.makeRow(title: "Bundle ID", valueLabel: bundleValueLabel, chevron: true, target: self, action: #selector(editBundleTapped)),
+            Self.makeRow(title: "提高内存限制", valueLabel: memoryValueLabel, chevron: true, target: self, action: #selector(editMemoryTapped)),
+            Self.makeRow(title: "扩展", valueLabel: { let l=UILabel(); l.text="无"; return l }(), chevron: true, target: self, action: #selector(editPluginTapped)),
+            Self.makeRow(title: "插件", valueLabel: pluginValueLabel, chevron: true, target: self, action: #selector(editPluginTapped)),
+        ])
+        identityListView = makeIdentityList()
+        let stack = UIStackView(arrangedSubviews: [
+            titleLabel,
+            headerRow,
+            rowsCard,
+            removeButton,
         ])
 
         updateTitles()
@@ -1687,6 +1700,46 @@ final class XixInstalledAppDetailViewController: UIViewController
     @objc private func deleteTapped() { dismissThen(onDelete) }
 }
 
+
+// MARK: - 系统液态玻璃弹窗
+
+extension UIViewController
+{
+    /// iOS 系统液态玻璃半屏：pageSheet + 系统材质（iOS 26 UIGlassEffect，
+    /// 低版本系统毛玻璃兜底），圆角与抓手用系统 sheet。
+    func presentXixGlassSheet(_ sheet: UIViewController, detents: [UISheetPresentationController.Detent] = [.medium(), .large()])
+    {
+        sheet.modalPresentationStyle = .pageSheet
+        if let presentation = sheet.sheetPresentationController
+        {
+            presentation.detents = detents
+            presentation.prefersGrabberVisible = true
+            presentation.preferredCornerRadius = 28
+            presentation.prefersScrollingExpandsWhenScrolledToEdge = false
+        }
+        sheet.view.backgroundColor = .clear
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *)
+        {
+            effect = UIGlassEffect(style: .regular)
+        }
+        else
+        {
+            effect = UIBlurEffect(style: .systemMaterial)
+        }
+        let glass = UIVisualEffectView(effect: effect)
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        sheet.view.insertSubview(glass, at: 0)
+        NSLayoutConstraint.activate([
+            glass.topAnchor.constraint(equalTo: sheet.view.topAnchor),
+            glass.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor),
+            glass.bottomAnchor.constraint(equalTo: sheet.view.bottomAnchor),
+        ])
+        present(sheet, animated: true)
+    }
+}
+
 // MARK: - 签名页半屏
 
 /// 签名身份：Apple ID 或某个已导入的付费描述文件。
@@ -1719,6 +1772,13 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
     private var pluginURLs: [URL] = []
     private let memorySegmented = UISegmentedControl(items: ["自动开启", "关闭"])
     private let signButton = UIButton(type: .system)
+    private let nameValueLabel = UILabel()
+    private let iconValueLabel = UILabel()
+    private let identityValueLabel = UILabel()
+    private let bundleValueLabel = UILabel()
+    private let memoryValueLabel = UILabel()
+    private let pluginValueLabel = UILabel()
+    private var identityListView: UIView?
 
     private enum PickerPurpose { case iconFile, plugin }
     private var pickerPurpose: PickerPurpose = .plugin
@@ -1740,7 +1800,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard)))
 
         let titleLabel = UILabel()
-        titleLabel.text = "签名安装"
+        titleLabel.text = "签名"
         titleLabel.font = .systemFont(ofSize: 24, weight: .bold)
         titleLabel.textColor = ShellTheme.primaryText
 
@@ -1813,36 +1873,47 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         removeButton.addTarget(self, action: #selector(removeTapped), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [
-            titleLabel,
-            statusLabel,
-            Self.makeSectionTitle("App 名称"),
-            nameField,
-            Self.makeSectionTitle("App 图标"),
-            iconRow,
-            Self.makeSectionTitle("签名身份"),
-            makeIdentityList(),
-            Self.makeSectionTitle("Bundle ID"),
-            bundleField,
-            bundleHint,
-            Self.makeSectionTitle("提高内存限制"),
-            memorySegmented,
-            memoryHint,
-            Self.makeSectionTitle("扩展 / 插件"),
-            pluginStack,
-            addPluginButton,
-            pluginHint,
-            removeButton,
+        nameValueLabel.text = item.name
+        iconValueLabel.text = "使用原图"
+        identityValueLabel.text = "请选择"
+        bundleValueLabel.text = item.bundleIdentifier
+        memoryValueLabel.text = memorySegmented.selectedSegmentIndex == 0 ? "自动" : "关闭"
+        pluginValueLabel.text = "0 个"
+        let headerName = UILabel()
+        headerName.text = item.name
+        headerName.font = .systemFont(ofSize: 20, weight: .bold)
+        headerName.textColor = ShellTheme.primaryText
+        let headerSub = UILabel()
+        headerSub.text = "v\(item.version) · \(AppsViewController.formattedSize(PendingIPAStore.shared.fileSize(for: item)))"
+        headerSub.font = .systemFont(ofSize: 14)
+        headerSub.textColor = ShellTheme.secondaryText
+        let headerText = UIStackView(arrangedSubviews: [headerName, headerSub])
+        headerText.axis = .vertical
+        headerText.spacing = 3
+        let headerRow = UIStackView(arrangedSubviews: [iconView, headerText])
+        headerRow.axis = .horizontal
+        headerRow.spacing = 14
+        headerRow.alignment = .center
+        let statusValue = UILabel()
+        statusValue.text = "待签名"
+        let extensionValue = UILabel()
+        extensionValue.text = "无"
+        let rowsCard = Self.makeRowsCard(rows: [
+            Self.makeRow(title: "状态", valueLabel: statusValue, chevron: false, target: nil, action: nil),
+            Self.makeRow(title: "App 名称", valueLabel: nameValueLabel, chevron: true, target: self, action: #selector(editNameTapped)),
+            Self.makeRow(title: "App 图标", valueLabel: iconValueLabel, chevron: true, target: self, action: #selector(editIconTapped)),
+            Self.makeRow(title: "签名身份", valueLabel: identityValueLabel, chevron: true, target: self, action: #selector(editIdentityTapped)),
+            Self.makeRow(title: "Bundle ID", valueLabel: bundleValueLabel, chevron: true, target: self, action: #selector(editBundleTapped)),
+            Self.makeRow(title: "提高内存限制", valueLabel: memoryValueLabel, chevron: true, target: self, action: #selector(editMemoryTapped)),
+            Self.makeRow(title: "扩展", valueLabel: extensionValue, chevron: true, target: self, action: #selector(editPluginTapped)),
+            Self.makeRow(title: "插件", valueLabel: pluginValueLabel, chevron: true, target: self, action: #selector(editPluginTapped)),
         ])
+        identityListView = makeIdentityList()
+        let stack = UIStackView(arrangedSubviews: [titleLabel, headerRow, rowsCard, removeButton])
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = 16
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.setCustomSpacing(20, after: statusLabel)
-        stack.setCustomSpacing(20, after: iconRow)
-        stack.setCustomSpacing(20, after: bundleHint)
-        stack.setCustomSpacing(20, after: memoryHint)
-        stack.setCustomSpacing(20, after: pluginHint)
 
         let scrollView = UIScrollView()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -1963,6 +2034,14 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
                 ? UIColor.systemBlue.withAlphaComponent(0.14)
                 : ShellTheme.card
         }
+        if sender.tag == 0
+        {
+            identityValueLabel.text = "Apple ID 签名"
+        }
+        else if profiles.indices.contains(sender.tag - 1)
+        {
+            identityValueLabel.text = "付费证书"
+        }
         updateSignButton()
     }
 
@@ -2015,6 +2094,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
     @objc private func restoreOriginalIcon()
     {
         pickedIcon = nil
+        iconValueLabel.text = "使用原图"
         iconView.image = PendingIPAStore.shared.icon(for: item)
     }
 
@@ -2028,6 +2108,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
                 if let image = object as? UIImage
                 {
                     self?.pickedIcon = image
+                    self?.iconValueLabel.text = "已更换"
                     self?.iconView.image = image
                 }
             }
@@ -2057,6 +2138,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
                   let data = try? Data(contentsOf: url),
                   let image = UIImage(data: data) else { return }
             pickedIcon = image
+            iconValueLabel.text = "已更换"
             iconView.image = image
 
         case .plugin:
@@ -2085,6 +2167,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
             pluginStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
+        pluginValueLabel.text = "\(pluginURLs.count) 个"
         if pluginURLs.isEmpty
         {
             pluginStack.addArrangedSubview(Self.makeHint("尚未添加插件。"))
@@ -2120,10 +2203,218 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         refreshPluginList()
     }
 
+
+    // MARK: - 分组行子半屏（系统液态玻璃）
+
+    private func presentEditSheet(title: String, field: UITextField, hint: String?, onSave: @escaping (String) -> Void)
+    {
+        let sheet = UIViewController()
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = .systemFont(ofSize: 20, weight: .bold)
+        titleLabel.textColor = ShellTheme.primaryText
+        let editField = UITextField()
+        editField.text = field.text
+        editField.autocapitalizationType = field.autocapitalizationType
+        editField.autocorrectionType = field.autocorrectionType
+        editField.keyboardType = field.keyboardType
+        Self.styleField(editField)
+        var views: [UIView] = [titleLabel, editField]
+        if let hint { views.append(Self.makeHint(hint)) }
+        let cancel = Self.makeSmallButton(title: "取消", symbol: "xmark", target: self, action: #selector(dismissSubSheet))
+        let save = UIButton(type: .system)
+        save.setTitle("保存", for: .normal)
+        save.backgroundColor = .systemBlue
+        save.setTitleColor(.white, for: .normal)
+        save.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        save.layer.cornerRadius = 12
+        save.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        save.addAction(UIAction { [weak self, weak sheet] _ in
+            onSave((editField.text ?? "").trimmingCharacters(in: .whitespaces))
+            sheet?.dismiss(animated: true)
+            _ = self
+        }, for: .touchUpInside)
+        let buttons = UIStackView(arrangedSubviews: [cancel, save])
+        buttons.axis = .horizontal
+        buttons.spacing = 12
+        buttons.distribution = .fillEqually
+        views.append(buttons)
+        let stack = UIStackView(arrangedSubviews: views)
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        sheet.view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor, constant: -20),
+        ])
+        presentXixGlassSheet(sheet, detents: [.medium()])
+        editField.becomeFirstResponder()
+    }
+
+    @objc private func dismissSubSheet() { presentedViewController?.dismiss(animated: true) }
+
+    @objc private func editNameTapped()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        presentEditSheet(title: "修改 App 名称", field: nameField, hint: nil) { [weak self] value in
+            guard !value.isEmpty else { return }
+            self?.nameField.text = value
+            self?.nameValueLabel.text = value
+        }
+    }
+
+    @objc private func editBundleTapped()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        var hint = "改 Bundle ID 可以多开。"
+        if let index = selectedIdentityIndex, index > 0, profiles.indices.contains(index - 1)
+        {
+            hint += "使用证书的 Bundle ID 签名：\(profiles[index - 1].bundleIdentifier)"
+        }
+        presentEditSheet(title: "修改 Bundle ID", field: bundleField, hint: hint) { [weak self] value in
+            guard !value.isEmpty else { return }
+            self?.bundleField.text = value
+            self?.bundleValueLabel.text = value
+        }
+    }
+
+    private func presentListSheet(title: String, content: UIView, hint: String?)
+    {
+        let sheet = UIViewController()
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = .systemFont(ofSize: 20, weight: .bold)
+        titleLabel.textColor = ShellTheme.primaryText
+        var views: [UIView] = [titleLabel, content]
+        if let hint { views.append(Self.makeHint(hint)) }
+        let stack = UIStackView(arrangedSubviews: views)
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        sheet.view.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: sheet.view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: sheet.view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: sheet.view.safeAreaLayoutGuide.bottomAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
+        ])
+        presentXixGlassSheet(sheet, detents: [.medium(), .large()])
+    }
+
+    @objc private func editIdentityTapped()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        guard let identityListView else { return }
+        presentListSheet(title: "签名身份", content: identityListView, hint: "Apple ID 签名需回环续签；付费证书直接安装。")
+    }
+
+    @objc private func editIconTapped()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let buttons = UIStackView(arrangedSubviews: [
+            Self.makeSmallButton(title: "照片", symbol: "photo", target: self, action: #selector(pickIconFromPhotos)),
+            Self.makeSmallButton(title: "文件", symbol: "folder", target: self, action: #selector(pickIconFromFiles)),
+            Self.makeSmallButton(title: "原图", symbol: "arrow.uturn.backward", target: self, action: #selector(restoreOriginalIcon)),
+        ])
+        buttons.axis = .horizontal
+        buttons.spacing = 10
+        buttons.distribution = .fillEqually
+        presentListSheet(title: "App 图标", content: buttons, hint: nil)
+    }
+
+    @objc private func editMemoryTapped()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        presentListSheet(title: "提高内存限制", content: memorySegmented, hint: "实际内存权限以签名描述文件为准。")
+    }
+
+    @objc private func editPluginTapped()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let add = Self.makeSmallButton(title: "添加插件", symbol: "plus.circle", target: self, action: #selector(addPluginTapped))
+        let content = UIStackView(arrangedSubviews: [pluginStack, add])
+        content.axis = .vertical
+        content.spacing = 12
+        presentListSheet(title: "管理插件", content: content, hint: ".dylib · .deb · .zip · .framework · .bundle")
+    }
+
+    private static func makeRowsCard(rows: [UIView]) -> UIView
+    {
+        let stack = UIStackView(arrangedSubviews: rows)
+        stack.axis = .vertical
+        stack.spacing = 0
+        let card = UIView()
+        card.backgroundColor = ShellTheme.card.withAlphaComponent(0.72)
+        card.layer.cornerRadius = 18
+        card.clipsToBounds = true
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+        ])
+        return card
+    }
+
+    private static func makeRow(title: String, valueLabel: UILabel, chevron: Bool, target: Any?, action: Selector?) -> UIView
+    {
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = .systemFont(ofSize: 16)
+        titleLabel.textColor = ShellTheme.primaryText
+        valueLabel.font = .systemFont(ofSize: 15)
+        valueLabel.textColor = ShellTheme.secondaryText
+        valueLabel.textAlignment = .right
+        valueLabel.lineBreakMode = .byTruncatingMiddle
+        var views: [UIView] = [titleLabel, valueLabel]
+        if chevron
+        {
+            let arrow = UIImageView(image: UIImage(systemName: "chevron.right"))
+            arrow.tintColor = ShellTheme.secondaryText
+            arrow.setContentHuggingPriority(.required, for: .horizontal)
+            views.append(arrow)
+        }
+        let stack = UIStackView(arrangedSubviews: views)
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.alignment = .center
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let button = UIButton(type: .system)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        button.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -16),
+            stack.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ])
+        if let target, let action
+        {
+            button.addTarget(target, action: action, for: .touchUpInside)
+        }
+        else
+        {
+            button.isEnabled = false
+        }
+        return button
+    }
+
     // MARK: - 其它控件
 
     @objc private func memorySegmentedChanged()
     {
+        memoryValueLabel.text = memorySegmented.selectedSegmentIndex == 0 ? "自动" : "关闭"
         UserDefaults.standard.set(memorySegmented.selectedSegmentIndex == 0,
                                   forKey: "xix.memoryLimitAuto.\(item.id)")
     }
