@@ -141,6 +141,38 @@ enum XixPaidSigning
         return profile
     }
 
+    static func isWildcardProfile(_ profile: ALTProvisioningProfile) -> Bool
+    {
+        profile.bundleIdentifier == "*" || profile.bundleIdentifier.hasSuffix(".*")
+    }
+
+    /// 付费签名实际使用的 Bundle ID。
+    /// 通配描述文件给每个应用派生唯一 ID，多个应用可共存；
+    /// 固定 ID 描述文件物理上只能对应桌面上一个应用。
+    static func targetBundleIdentifier(profile: ALTProvisioningProfile,
+                                       originalBundleIdentifier: String,
+                                       preferredBundleIdentifier: String?) -> String
+    {
+        let pattern = profile.bundleIdentifier
+        guard isWildcardProfile(profile) else { return pattern }
+        if let preferredBundleIdentifier,
+           self.profile(profile, matches: preferredBundleIdentifier)
+        {
+            return preferredBundleIdentifier
+        }
+        if self.profile(profile, matches: originalBundleIdentifier)
+        {
+            return originalBundleIdentifier
+        }
+        // com.example.* 这类通配只覆盖前缀下：把原包名完整拼到前缀后，
+        // 不同原应用得到不同 ID，同一应用每次派生结果稳定。
+        let prefix = String(pattern.dropLast()) // com.example.
+        let sanitized = originalBundleIdentifier.lowercased().map { character -> Character in
+            character.isLetter || character.isNumber || character == "." || character == "-" ? character : "-"
+        }
+        return prefix + String(sanitized)
+    }
+
     /// 描述文件对应的签名团队。type 取 .organization：
     /// TeamType.allowedFeatures 对 individual / organization 同为付费集，
     /// 对签名流程等价；真实团队类型描述文件里没有，未核实、待真机确认。
@@ -163,5 +195,53 @@ extension InstallAppOperationContext
     {
         if let xixPaidTeam { return xixPaidTeam }
         return try await AuthManager.shared.getAuthenticatedTeam()
+    }
+}
+
+
+/// 付费 OTA 打开系统安装确认后，系统没有把用户点「安装」还是「取消」
+/// 回报给 Xix。记录切换先挂起，用户回 Xix 确认桌面真装好后才激活，
+/// 避免取消安装时把桌面旧应用的记录停用、新应用记录假激活。
+struct XixPendingPaidInstall: Codable
+{
+    let originalBundleIdentifier: String
+    let resignedBundleIdentifier: String
+    let appName: String
+    let createdAt: Date
+}
+
+extension XixPaidSigning
+{
+    private static let pendingInstallsKey = "xix.pendingPaidInstalls"
+
+    static var pendingPaidInstalls: [XixPendingPaidInstall]
+    {
+        guard let data = UserDefaults.standard.data(forKey: pendingInstallsKey),
+              let installs = try? JSONDecoder().decode([XixPendingPaidInstall].self, from: data)
+        else { return [] }
+        return installs
+    }
+
+    static func enqueuePendingPaidInstall(_ install: XixPendingPaidInstall)
+    {
+        var installs = pendingPaidInstalls.filter {
+            $0.originalBundleIdentifier != install.originalBundleIdentifier
+        }
+        installs.append(install)
+        if let data = try? JSONEncoder().encode(installs)
+        {
+            UserDefaults.standard.set(data, forKey: pendingInstallsKey)
+        }
+    }
+
+    static func removePendingPaidInstall(originalBundleIdentifier: String)
+    {
+        let installs = pendingPaidInstalls.filter {
+            $0.originalBundleIdentifier != originalBundleIdentifier
+        }
+        if let data = try? JSONEncoder().encode(installs)
+        {
+            UserDefaults.standard.set(data, forKey: pendingInstallsKey)
+        }
     }
 }

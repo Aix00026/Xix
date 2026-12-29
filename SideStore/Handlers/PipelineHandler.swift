@@ -219,6 +219,32 @@ final class PipelineHandler: PipelineExecutionHandler,
             UIApplication.shared.applicationState == .active
         }
     }
+
+    @MainActor
+    func confirmPaidFixedIDReplacement(newAppName: String, existingAppName: String, fixedBundleIdentifier: String) async -> Bool {
+        guard var presenter = self.activePresenter
+                ?? UIApplication.shared.connectedScenes
+                    .compactMap({ ($0 as? UIWindowScene)?.keyWindow })
+                    .first?.rootViewController
+        else { return false }
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        return await withCheckedContinuation { continuation in
+            let alert = UIAlertController(
+                title: "会顶掉桌面上的应用",
+                message: "这张付费证书的描述文件是固定 ID（\(fixedBundleIdentifier)），桌面上同一时间只能留一个。继续安装「\(newAppName)」会顶掉现在的「\(existingAppName)」，两个不能共存。还要继续吗？",
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                continuation.resume(returning: false)
+            })
+            alert.addAction(UIAlertAction(title: "继续安装", style: .destructive) { _ in
+                continuation.resume(returning: true)
+            })
+            presenter.present(alert, animated: true)
+        }
+    }
     
     @MainActor
     func resolveInfoPlistCustomization(

@@ -202,27 +202,47 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         // Phase 3: Post-install CoreData write — update refreshedDate
         if !isDifferentSideStore && !isSelfReinstall && !isSideBackup {
             let isPaidSigning = self.context.isXixPaidSigning
-            await backgroundContext.perform {
-                installedApp.refreshedDate = Date()
-                if isPaidSigning {
-                    // 付费 OTA 已上传并打开系统安装确认后才激活本条记录；
-                    // 上传失败/没走到这一步不产生「已安装」幽灵记录。
-                    // 付费固定 ID 描述文件把不同应用改成同一个包名，
-                    // 手机上同一包名只能存在一个应用：新装的会顶掉旧的，
-                    // 所以同包名的其他应用记录必须停用，否则已安装页
-                    // 同时显示两个、其中一个桌面上根本没有（记录串了）。
-                    installedApp.isActive = true
-                    let sameResignedPredicate = NSPredicate(
-                        format: "%K == %@",
-                        #keyPath(InstalledApp.resignedBundleIdentifier),
-                        installedApp.resignedBundleIdentifier
-                    )
-                    for other in InstalledApp.all(satisfying: sameResignedPredicate, in: backgroundContext)
-                    where other.bundleIdentifier != installedApp.bundleIdentifier
-                        && other.bundleIdentifier != StoreApp.altstoreAppID {
-                        other.isActive = false
-                    }
+            let pendingInstall: XixPendingPaidInstall? = await backgroundContext.perform {
+                guard isPaidSigning else {
+                    installedApp.refreshedDate = Date()
+                    return nil
                 }
+                // 关键：itms-services 只是打开系统安装确认，系统不回报
+                // 用户点了安装还是取消、下载是否完成。旧逻辑在这里立刻
+                // 激活新记录并停用同固定 ID 的旧记录；用户取消/安装失败
+                // 时桌面还是旧应用、已安装页却变成新应用（Coda/wloc
+                // 两次串包正是这样）。现在只挂起待确认，用户回 Xix
+                // 确认桌面真装好后，AppsViewController 才切换记录。
+                let sameResignedPredicate = NSPredicate(
+                    format: "%K == %@ AND %K == YES",
+                    #keyPath(InstalledApp.resignedBundleIdentifier),
+                    installedApp.resignedBundleIdentifier,
+                    #keyPath(InstalledApp.isActive)
+                )
+                let otherActive = InstalledApp.all(satisfying: sameResignedPredicate, in: backgroundContext)
+                    .contains {
+                        $0.bundleIdentifier != installedApp.bundleIdentifier
+                            && $0.bundleIdentifier != StoreApp.altstoreAppID
+                    }
+                if installedApp.isActive && !otherActive {
+                    // 同一个应用续签/重装，记录本来就与桌面一致，
+                    // 取消系统安装也还是这个应用，不用再确认。
+                    installedApp.refreshedDate = Date()
+                    return nil
+                }
+                return XixPendingPaidInstall(
+                    originalBundleIdentifier: installedApp.bundleIdentifier,
+                    resignedBundleIdentifier: installedApp.resignedBundleIdentifier,
+                    appName: installedApp.name,
+                    createdAt: Date()
+                )
+            }
+            if let pendingInstall {
+                XixPaidSigning.enqueuePendingPaidInstall(pendingInstall)
+            } else if isPaidSigning {
+                XixPaidSigning.removePendingPaidInstall(
+                    originalBundleIdentifier: self.context.bundleIdentifier
+                )
             }
         }
         

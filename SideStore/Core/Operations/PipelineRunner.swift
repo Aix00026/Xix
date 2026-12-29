@@ -254,13 +254,12 @@ final class PipelineRunner: Sendable
     static func isPaidOTAOperation(_ operation: AppOperation) -> Bool {
         guard let readyProfile = XixPaidSigning.selectedReadyProfile() else { return false }
         switch operation {
-        case .install(_, let customID), .reinstall(_, let customID), .update(_, let customID):
-            let target = customID ?? operation.bundleIdentifier
-            if XixPaidSigning.profile(readyProfile, matches: target) { return true }
-            // 固定 ID 描述文件自动改包名（performPipeline 同逻辑）
-            return !readyProfile.bundleIdentifier.contains("*")
-        case .refresh, .resign:
-            return XixPaidSigning.profile(readyProfile, matches: operation.bundleIdentifier)
+        case .install, .reinstall, .update:
+            // 通配派生唯一 ID、固定改成固定 ID，都能走付费 OTA。
+            return true
+        case .refresh(let app), .resign(let app, _):
+            let ids = [app.bundleIdentifier, app.customBundleIdentifier, app.resignedBundleIdentifier].compactMap { $0 }
+            return ids.contains { XixPaidSigning.profile(readyProfile, matches: $0) }
         default:
             return false
         }
@@ -383,35 +382,73 @@ final class PipelineRunner: Sendable
             context.targetAppBundle = ALTApplication(fileURL: app.fileURL)
         }
         
-        // Xix 一期付费证书串联：用户在应用页/我的页选了付费描述文件且
-        // 覆盖目标 Bundle ID 时，注入 override 描述文件 + 配对证书 + 团队，
-        // FetchProvisioningProfilesOperation 走 override 分支，
-        // 其余 Operation 经 context.xixSigningTeam() 取团队，
-        // 无 Apple ID 登录也可签名（待真机验证）。
-        // 付费描述文件只覆盖固定 ID 且不覆盖原包名时，自动把目标
-        // Bundle ID 改成描述文件覆盖的 ID（customBundleIdentifier 机制
-        // 会改 Info.plist），源下载直签也走这里，不用用户手动改。
-        if let readyProfile = XixPaidSigning.selectedReadyProfile(),
-           !XixPaidSigning.profile(readyProfile, matches: context.targetBundleIdentifier),
-           !readyProfile.bundleIdentifier.contains("*")
+        // Xix 付费证书串联：通配描述文件给每个应用派生唯一 Bundle ID，
+        // 多个应用共存；固定 ID 描述文件只能对应桌面一个应用，签名前
+        // 若已有别的应用占着这个 ID，必须先弹窗警告会顶掉，用户确认
+        // 才继续。旧逻辑只处理固定 ID，通配前缀不覆盖原包名时直接
+        // 掉回 Apple ID 流程，是串包/装不上的来源之一。
+        if let readyProfile = XixPaidSigning.selectedReadyProfile()
         {
+            let isInstallFamily: Bool
             switch operation {
             case .install, .reinstall, .update:
-                context.customBundleIdentifier = readyProfile.bundleIdentifier
-                debugLog("[PipelineRunner] Xix paid signing: auto bundle ID -> \(readyProfile.bundleIdentifier)")
+                isInstallFamily = true
             default:
-                break
+                isInstallFamily = false
             }
-        }
-        if let paidProfile = XixPaidSigning.selectedReadyProfile(matching: context.targetBundleIdentifier),
-           let paidCertificate = ProfileManager.shared.getMatchingCertificate(for: paidProfile)
-        {
-            context.overrideProvisioningProfile = paidProfile
-            context.overrideSigningCertificate = paidCertificate
-            context.xixPaidTeam = XixPaidSigning.team(for: paidProfile)
-            context.appendTeamID = false
-            ProfileManager.shared.assignProfile(uuid: paidProfile.uuid, for: context.targetBundleIdentifier)
-            debugLog("[PipelineRunner] Xix paid signing: profile '\(paidProfile.name)' for \(context.targetBundleIdentifier)")
+            let existingIDs = [context.bundleIdentifier, context.customBundleIdentifier,
+                               context.installedApp?.resignedBundleIdentifier].compactMap { $0 }
+            let isPaidRefresh = !isInstallFamily && existingIDs.contains {
+                XixPaidSigning.profile(readyProfile, matches: $0)
+            }
+            if isInstallFamily || isPaidRefresh
+            {
+                let target = XixPaidSigning.targetBundleIdentifier(
+                    profile: readyProfile,
+                    originalBundleIdentifier: context.bundleIdentifier,
+                    preferredBundleIdentifier: context.customBundleIdentifier
+                )
+                if !XixPaidSigning.isWildcardProfile(readyProfile),
+                   target == Bundle.main.bundleIdentifier,
+                   context.bundleIdentifier != StoreApp.altstoreAppID
+                {
+                    throw OperationError.invalidParameters("这张付费证书的固定 ID 和 Xix 自己一样，签别的应用会把 Xix 顶掉，已停止。换一张描述文件再签。")
+                }
+                if isInstallFamily,
+                   !XixPaidSigning.isWildcardProfile(readyProfile)
+                {
+                    let conflictName: String? = await group.dbContext.perform {
+                        let predicate = NSPredicate(
+                            format: "%K == YES AND %K == %@ AND %K != %@ AND %K != %@",
+                            #keyPath(InstalledApp.isActive),
+                            #keyPath(InstalledApp.resignedBundleIdentifier), target,
+                            #keyPath(InstalledApp.bundleIdentifier), context.bundleIdentifier,
+                            #keyPath(InstalledApp.bundleIdentifier), StoreApp.altstoreAppID
+                        )
+                        return InstalledApp.all(satisfying: predicate, in: group.dbContext).first?.name
+                    }
+                    if let conflictName
+                    {
+                        let newAppName = (operation.app as? InstalledApp)?.name ?? operation.app.name
+                        let confirmed = await handler.installAppHandler.confirmPaidFixedIDReplacement(
+                            newAppName: newAppName,
+                            existingAppName: conflictName,
+                            fixedBundleIdentifier: target
+                        )
+                        guard confirmed else { throw OperationError.cancelled }
+                    }
+                }
+                context.customBundleIdentifier = target
+                if let paidCertificate = ProfileManager.shared.getMatchingCertificate(for: readyProfile)
+                {
+                    context.overrideProvisioningProfile = readyProfile
+                    context.overrideSigningCertificate = paidCertificate
+                    context.xixPaidTeam = XixPaidSigning.team(for: readyProfile)
+                    context.appendTeamID = false
+                    ProfileManager.shared.assignProfile(uuid: readyProfile.uuid, for: target)
+                    debugLog("[PipelineRunner] Xix paid signing: profile '\(readyProfile.name)' original=\(context.bundleIdentifier) target=\(target)")
+                }
+            }
         }
 
         context.beginInstallationHandler = { (installedApp) in

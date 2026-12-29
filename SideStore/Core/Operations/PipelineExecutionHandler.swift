@@ -49,6 +49,7 @@ protocol UnsupportedVersionHandler: AnyObject, Sendable {
 }
 
 protocol InstallAppHandler: AnyObject, Sendable {
+    func confirmPaidFixedIDReplacement(newAppName: String, existingAppName: String, fixedBundleIdentifier: String) async -> Bool
     func requestBackgroundSuspension() async
     func suspendToHomeScreen() async
     func isAppInForeground() async -> Bool
