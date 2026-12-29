@@ -179,21 +179,21 @@ enum ShellTheme
     static var background: UIColor
     {
         UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0xF2F2F7) : UIColor(hex: 0x0A0A0F)
+            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0xF2F2F7) : UIColor(hex: 0x000000)
         }
     }
 
     static var card: UIColor
     {
         UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .light ? .white : UIColor(hex: 0x1A1B21)
+            traitCollection.userInterfaceStyle == .light ? .white : UIColor(hex: 0x1C1C1E)
         }
     }
 
     static var cardHighlighted: UIColor
     {
         UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0xE9E9EE) : UIColor(hex: 0x262836)
+            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0xE9E9EE) : UIColor(hex: 0x2C2C2E)
         }
     }
 
@@ -201,7 +201,7 @@ enum ShellTheme
     static var pillBackground: UIColor
     {
         UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0xE5E5EA) : UIColor(hex: 0x2A2D3A)
+            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0xE5E5EA) : UIColor(hex: 0x2C2C2E)
         }
     }
 
@@ -209,7 +209,7 @@ enum ShellTheme
     static var pillSelectedBackground: UIColor
     {
         UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .light ? .white : UIColor(hex: 0x14151C)
+            traitCollection.userInterfaceStyle == .light ? .white : UIColor(hex: 0x48484A)
         }
     }
 
@@ -223,7 +223,7 @@ enum ShellTheme
     static var secondaryText: UIColor
     {
         UIColor { traitCollection in
-            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0x6B7280) : UIColor(hex: 0x9CA3AF)
+            traitCollection.userInterfaceStyle == .light ? UIColor(hex: 0x6B7280) : UIColor(hex: 0x98989F)
         }
     }
 

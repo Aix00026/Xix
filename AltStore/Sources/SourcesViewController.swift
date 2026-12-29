@@ -129,6 +129,11 @@ final class SourcesViewController: UICollectionViewController
             tableView.bottomAnchor.constraint(equalTo: collectionView.frameLayoutGuide.bottomAnchor),
         ])
 
+        let refreshControl = UIRefreshControl()
+        refreshControl.tintColor = ShellTheme.secondaryText
+        refreshControl.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
+        tableView.refreshControl = refreshControl
+
         emptyLabel.text = "没有找到相关应用或软件源"
         emptyLabel.font = .systemFont(ofSize: 15)
         emptyLabel.textColor = ShellTheme.secondaryText
@@ -289,7 +294,16 @@ final class SourcesViewController: UICollectionViewController
     }
 
     /// 拉 preview 拿 Aix 的应用数与图标（未激活也能显示真实数量）。
-    private func loadAixSummary()
+    @objc private func pullToRefresh()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        update()
+        loadAixSummary { [weak self] in
+            self?.tableView.refreshControl?.endRefreshing()
+        }
+    }
+
+    private func loadAixSummary(completion: (() -> Void)? = nil)
     {
         lastSummaryLoad = Date()
         Task { @MainActor in
@@ -298,6 +312,7 @@ final class SourcesViewController: UICollectionViewController
                 // 拉不到别永远「加载中…」：没缓存时副行明说点开重试。
                 self.aixSummaryFailed = true
                 self.update()
+                completion?()
                 return
             }
             self.aixSummaryFailed = false
@@ -309,6 +324,7 @@ final class SourcesViewController: UICollectionViewController
                 UserDefaults.standard.set(iconURL.absoluteString, forKey: "xix.aixPreviewIconURL")
             }
             self.update()
+            completion?()
         }
     }
 }

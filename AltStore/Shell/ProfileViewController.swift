@@ -95,6 +95,11 @@ final class ProfileViewController: UIViewController
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
+        let refreshControl = UIRefreshControl()
+        refreshControl.tintColor = ShellTheme.secondaryText
+        refreshControl.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
+        tableView.refreshControl = refreshControl
+
         NotificationCenter.default.addObserver(
             self, selector: #selector(applyTheme),
             name: ShellTheme.accentDidChangeNotification, object: nil)
@@ -111,6 +116,14 @@ final class ProfileViewController: UIViewController
     override var preferredStatusBarStyle: UIStatusBarStyle
     {
         return shellPreferredStatusBarStyle
+    }
+
+    @objc private func pullToRefresh()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        refreshStorageSize()
+        tableView.reloadData()
+        tableView.refreshControl?.endRefreshing()
     }
 
     @objc private func applyTheme()
@@ -391,8 +404,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 cell.configure(
                     iconSystemName: "location.fill", iconTint: accent,
                     title: NSLocalizedString("Virtual Location", comment: ""))
-            case .none:
-                break
             }
 
         case .help:
@@ -468,8 +479,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 navigationController?.pushViewController(XixAutoUpdateSettingsViewController(), animated: true)
             case .location:
                 navigationController?.pushViewController(LocationSimulationViewController(), animated: true)
-            case .none:
-                break
             }
 
         case .help:

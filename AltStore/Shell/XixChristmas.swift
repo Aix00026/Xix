@@ -87,15 +87,32 @@ final class XixChristmasHeaderView: UIView
 {
     var onCrystalBallTap: (() -> Void)?
 
-    private let backgroundImageView = UIImageView(image: XixEmbeddedIcons.christmasHeader)
+    private let backgroundImageView = UIImageView()
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
+    {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection)
+        {
+            applyHeaderAppearance()
+        }
+    }
+
+    /// 深色自动切换黑色夜版头图（贴图保留、屋子开灯、星星/花圈黄灯亮），浅色用原图。
+    private func applyHeaderAppearance()
+    {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        backgroundImageView.image = dark ? XixEmbeddedIcons.christmasHeaderNight : XixEmbeddedIcons.christmasHeader
+        backgroundColor = dark ? .black : UIColor(red: 0.78, green: 0.89, blue: 0.99, alpha: 1)
+    }
     private let ballButton = UIButton(type: .custom)
 
     override init(frame: CGRect)
     {
         super.init(frame: frame)
-        backgroundColor = UIColor(red: 0.78, green: 0.89, blue: 0.99, alpha: 1)
         clipsToBounds = false // 扭蛋下半截伸到页签行上，和参考图一样
 
+        applyHeaderAppearance()
         backgroundImageView.contentMode = .scaleAspectFill
         backgroundImageView.clipsToBounds = true
         addSubview(backgroundImageView)

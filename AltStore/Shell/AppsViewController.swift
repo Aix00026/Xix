@@ -42,6 +42,44 @@ final class AppsViewController: UIViewController
     private var progressPopupRetryPending = false
 
     private let iconCache = NSCache<NSString, UIImage>()
+    private let backgroundGradientLayer = CAGradientLayer()
+
+    /// 深色：顶部深蓝渐变到下方纯黑；浅色：浅蓝渐变到浅灰。
+    private func applyBackgroundGradient()
+    {
+        if traitCollection.userInterfaceStyle == .dark
+        {
+            backgroundGradientLayer.colors = [
+                UIColor(red: 0.05, green: 0.14, blue: 0.32, alpha: 1).cgColor,
+                UIColor(red: 0.02, green: 0.05, blue: 0.12, alpha: 1).cgColor,
+                UIColor.black.cgColor,
+            ]
+            backgroundGradientLayer.locations = [0, 0.28, 0.55]
+        }
+        else
+        {
+            backgroundGradientLayer.colors = [
+                UIColor(red: 0.78, green: 0.89, blue: 0.99, alpha: 1).cgColor,
+                UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1).cgColor,
+            ]
+            backgroundGradientLayer.locations = [0, 0.4]
+        }
+    }
+
+    override func viewDidLayoutSubviews()
+    {
+        super.viewDidLayoutSubviews()
+        backgroundGradientLayer.frame = view.bounds
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
+    {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection)
+        {
+            applyBackgroundGradient()
+        }
+    }
 
     private lazy var fetchedResultsController: NSFetchedResultsController<InstalledApp> = {
         let request = InstalledApp.fetchRequest()
@@ -77,7 +115,7 @@ final class AppsViewController: UIViewController
 
     private lazy var tableView: UITableView = {
         let tableView = UITableView(frame: .zero, style: .insetGrouped)
-        tableView.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.07, green: 0.12, blue: 0.22, alpha: 1) : UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1) }
+        tableView.backgroundColor = .clear
         tableView.separatorColor = ShellTheme.separator
         tableView.register(AppRowCell.self, forCellReuseIdentifier: AppRowCell.reuseIdentifier)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "EmptyCell")
@@ -135,7 +173,9 @@ final class AppsViewController: UIViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.07, green: 0.12, blue: 0.22, alpha: 1) : UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1) }
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1) }
+        view.layer.insertSublayer(backgroundGradientLayer, at: 0)
+        applyBackgroundGradient()
 
         // 顶部不放单独的 Xix 导航标题：Xix 字直接叠在圣诞头图上，
         // 圣诞帽戴在字上、帽字一体（帽子由 XixChristmasHeaderView 自绘，
@@ -204,7 +244,20 @@ final class AppsViewController: UIViewController
             self, selector: #selector(applyTheme),
             name: ShellTheme.accentDidChangeNotification, object: nil)
 
+        let refreshControl = UIRefreshControl()
+        refreshControl.tintColor = ShellTheme.secondaryText
+        refreshControl.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
+        tableView.refreshControl = refreshControl
         updateCounts()
+    }
+
+    @objc private func pullToRefresh()
+    {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        try? fetchedResultsController.performFetch()
+        tableView.reloadData()
+        updateCounts()
+        tableView.refreshControl?.endRefreshing()
     }
 
     override func viewWillAppear(_ animated: Bool)
@@ -1275,48 +1328,23 @@ private final class SegmentedTabsView: UIView
         self.onSelect = onSelect
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-
-        // 分组行卡片（点行进子半屏改），流程与参考一致、文案自家
-        nameValueLabel.text = item.name
-        iconValueLabel.text = "使用原图"
-        identityValueLabel.text = "请选择"
-        bundleValueLabel.text = item.bundleIdentifier
-        memoryValueLabel.text = memorySegmented.selectedSegmentIndex == 0 ? "自动" : "关闭"
-        pluginValueLabel.text = "0 个"
-        let headerName = UILabel()
-        headerName.text = item.name
-        headerName.font = .systemFont(ofSize: 20, weight: .bold)
-        headerName.textColor = ShellTheme.primaryText
-        let headerSub = UILabel()
-        headerSub.text = "v\(item.version) · \(AppsViewController.formattedSize(PendingIPAStore.shared.fileSize(for: item)))"
-        headerSub.font = .systemFont(ofSize: 14)
-        headerSub.textColor = ShellTheme.secondaryText
-        let headerText = UIStackView(arrangedSubviews: [headerName, headerSub])
-        headerText.axis = .vertical
-        headerText.spacing = 3
-        let headerRow = UIStackView(arrangedSubviews: [iconView, headerText])
-        headerRow.axis = .horizontal
-        headerRow.spacing = 14
-        headerRow.alignment = .center
-
-        let statusValue = UILabel()
-        statusValue.text = "待签名"
-        let rowsCard = Self.makeRowsCard(rows: [
-            Self.makeRow(title: "状态", valueLabel: statusValue, chevron: false, target: nil, action: nil),
-            Self.makeRow(title: "App 名称", valueLabel: nameValueLabel, chevron: true, target: self, action: #selector(editNameTapped)),
-            Self.makeRow(title: "App 图标", valueLabel: iconValueLabel, chevron: true, target: self, action: #selector(editIconTapped)),
-            Self.makeRow(title: "签名身份", valueLabel: identityValueLabel, chevron: true, target: self, action: #selector(editIdentityTapped)),
-            Self.makeRow(title: "Bundle ID", valueLabel: bundleValueLabel, chevron: true, target: self, action: #selector(editBundleTapped)),
-            Self.makeRow(title: "提高内存限制", valueLabel: memoryValueLabel, chevron: true, target: self, action: #selector(editMemoryTapped)),
-            Self.makeRow(title: "扩展", valueLabel: { let l=UILabel(); l.text="无"; return l }(), chevron: true, target: self, action: #selector(editPluginTapped)),
-            Self.makeRow(title: "插件", valueLabel: pluginValueLabel, chevron: true, target: self, action: #selector(editPluginTapped)),
-        ])
-        identityListView = makeIdentityList()
-        let stack = UIStackView(arrangedSubviews: [
-            titleLabel,
-            headerRow,
-            rowsCard,
-            removeButton,
+        let stack = UIStackView(arrangedSubviews: [pendingButton, installedButton])
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        addSubview(underlineView)
+        underlineLeadingConstraint = underlineView.leadingAnchor.constraint(equalTo: leadingAnchor)
+        underlineWidthConstraint = underlineView.widthAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            underlineView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            underlineView.heightAnchor.constraint(equalToConstant: 4),
+            underlineLeadingConstraint,
+            underlineWidthConstraint,
         ])
 
         updateTitles()
