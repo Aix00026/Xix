@@ -31,8 +31,8 @@ struct WirelessPairView: View {
     
     var body: some View {
         VStack(spacing: 24) {
-            // First page: the whole flow written out as five numbered
-            // steps, centered. This page stays until the user taps
+            // First page: the whole flow written out as five steps
+            // (words only, no numbers), centered. This page stays until the user taps
             // "已打开，继续" — it never advances by itself.
             if stage == .developerMode {
                 VStack(alignment: .center, spacing: 14) {
@@ -50,7 +50,7 @@ struct WirelessPairView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    // Five steps, numbered, centered, no box and no badges:
+                    // Five steps, words only with no numbering, centered, no box:
                     // the words float on the snowy night background.
                     VStack(alignment: .center, spacing: 9) {
                         ForEach(Array([
@@ -60,7 +60,7 @@ struct WirelessPairView: View {
                             "找到 Xix",
                             "输入锁屏密码"
                         ].enumerated()), id: \.offset) { index, step in
-                            Text("\(index + 1). \(step)")
+                            Text(step)
                                 .font(.body.weight(.semibold))
                                 .multilineTextAlignment(.center)
                         }
