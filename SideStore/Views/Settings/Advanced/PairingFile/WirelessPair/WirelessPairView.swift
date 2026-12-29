@@ -17,6 +17,61 @@ struct WirelessPairView: View {
     
     var body: some View {
         VStack(spacing: 24) {
+            // Step 1 guide: Developer Mode must be on before pairing.
+            if !viewModel.isAdvertising {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "1.circle.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundColor(.accentColor)
+                        Text("第一步：打开开发者模式")
+                            .font(.headline)
+                    }
+
+                    Text("打开「设置 → 隐私与安全性 → 开发者模式」，打开开关，按提示重启手机，重启后点「打开」确认。已经打开的直接跳到第二步。")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    #if !os(tvOS)
+                    SwiftUI.Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "gearshape.fill")
+                            Text("打开设置")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 38)
+                        .background(Color.accentColor)
+                        .clipShape(Capsule())
+                    }
+                    #endif
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "2.circle.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundColor(.accentColor)
+                        Text("第二步：点下面按钮开始配对")
+                            .font(.headline)
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                #if !os(tvOS)
+                .background(RoundedRectangle(cornerRadius: 20).fill(Color.shellCard))
+                #else
+                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white.opacity(0.1)))
+                #endif
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
             // Pulsing Status Orb
                 ZStack {
                     // Outer breathing glow
@@ -78,8 +133,8 @@ struct WirelessPairView: View {
                     .foregroundColor(.white)
                 }
                 .frame(height: 220)
-                .padding(.top, 20)
-                .padding(.bottom, 20)
+                .padding(.top, viewModel.isAdvertising ? 20 : 0)
+                .padding(.bottom, viewModel.isAdvertising ? 20 : 0)
                 
                 // Status Info
                 VStack(spacing: 8) {
