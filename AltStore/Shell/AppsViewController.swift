@@ -1595,7 +1595,7 @@ final class XixInstalledAppDetailViewController: UIViewController
         let validityLabel = UILabel()
         validityLabel.text = AppsViewController.remainingText(validity.text)
         validityLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        validityLabel.textColor = validity.color ?? .systemBlue
+        validityLabel.textColor = validity.color ?? ShellTheme.accentColor
 
         let headerText = UIStackView(arrangedSubviews: [nameLabel, validityLabel])
         headerText.axis = .vertical
@@ -1655,13 +1655,13 @@ final class XixInstalledAppDetailViewController: UIViewController
         ]
         let detailCard = Self.makeCard(rows: rows)
 
-        // 立即续签（蓝按钮，真接现有 refresh 逻辑）
+        // 立即续签（主题色按钮，真接现有 refresh 逻辑）
         let renewButton = UIButton(type: .system)
         renewButton.setTitle("立即续签", for: .normal)
         renewButton.setImage(UIImage(systemName: "arrow.clockwise"), for: .normal)
-        renewButton.tintColor = .white
-        renewButton.backgroundColor = .systemBlue
-        renewButton.setTitleColor(.white, for: .normal)
+        renewButton.tintColor = ShellTheme.onAccentColor
+        renewButton.backgroundColor = ShellTheme.accentColor
+        renewButton.setTitleColor(ShellTheme.onAccentColor, for: .normal)
         renewButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         renewButton.layer.cornerRadius = 14
         renewButton.heightAnchor.constraint(equalToConstant: 52).isActive = true
@@ -1780,7 +1780,7 @@ final class XixInstalledAppDetailViewController: UIViewController
         configuration.imagePlacement = .top
         configuration.imagePadding = 5
         configuration.baseBackgroundColor = ShellTheme.card
-        configuration.baseForegroundColor = .systemBlue
+        configuration.baseForegroundColor = ShellTheme.accentColor
         configuration.cornerStyle = .medium
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 4, bottom: 10, trailing: 4)
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -1826,6 +1826,7 @@ extension UIViewController
             presentation.prefersScrollingExpandsWhenScrolledToEdge = false
         }
         sheet.view.backgroundColor = .clear
+        sheet.view.tintColor = ShellTheme.accentColor
         let effect: UIVisualEffect
         if #available(iOS 26.0, *)
         {
@@ -1859,7 +1860,7 @@ enum XixSigningIdentity
 
 /// 点待安装应用弹出的签名页半屏：状态 / 改名 / 换图标（照片·文件·原图）/
 /// 选签名身份 / 改 Bundle ID / 提高内存限制 / 添加扩展插件 /
-/// 底部按钮未选身份灰色禁用、选了变蓝「签名并安装」/ 移除 IPA。
+/// 底部按钮未选身份灰色禁用、选了变主题色「签名并安装」/ 移除 IPA。
 /// 确认后走现有签名安装流程（父页面 installIPA）。
 final class XixSignCustomizeViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate
 {
@@ -1905,6 +1906,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
     {
         super.viewDidLoad()
         view.backgroundColor = ShellTheme.background
+        view.tintColor = ShellTheme.accentColor
         view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard)))
 
         let titleLabel = UILabel()
@@ -1961,8 +1963,8 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         let memoryAuto = UserDefaults.standard.object(forKey: memoryKey) == nil
             || UserDefaults.standard.bool(forKey: memoryKey)
         memorySegmented.selectedSegmentIndex = memoryAuto ? 0 : 1
-        memorySegmented.selectedSegmentTintColor = .systemBlue
-        memorySegmented.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
+        memorySegmented.selectedSegmentTintColor = ShellTheme.accentColor
+        memorySegmented.setTitleTextAttributes([.foregroundColor: ShellTheme.onAccentColor], for: .selected)
         memorySegmented.addTarget(self, action: #selector(memorySegmentedChanged), for: .valueChanged)
         let memoryHint = Self.makeHint("实际内存权限以签名描述文件为准。")
 
@@ -2029,7 +2031,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         scrollView.addSubview(stack)
         view.addSubview(scrollView)
 
-        // 底部签名按钮：未选身份灰色禁用，选了变蓝
+        // 底部签名按钮：未选身份灰色禁用，选了变主题色
         signButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         signButton.layer.cornerRadius = 14
         signButton.translatesAutoresizingMaskIntoConstraints = false
@@ -2137,9 +2139,9 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         {
             let selected = button.tag == sender.tag
             button.setImage(UIImage(systemName: selected ? "checkmark.circle.fill" : "circle"), for: .normal)
-            button.configuration?.baseForegroundColor = selected ? .systemBlue : ShellTheme.secondaryText
+            button.configuration?.baseForegroundColor = selected ? ShellTheme.accentColor : ShellTheme.secondaryText
             button.configuration?.baseBackgroundColor = selected
-                ? UIColor.systemBlue.withAlphaComponent(0.14)
+                ? ShellTheme.accentBackground
                 : ShellTheme.card
         }
         if sender.tag == 0
@@ -2165,8 +2167,8 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         else
         {
             signButton.setTitle("签名并安装", for: .normal)
-            signButton.backgroundColor = .systemBlue
-            signButton.setTitleColor(.white, for: .normal)
+            signButton.backgroundColor = ShellTheme.accentColor
+            signButton.setTitleColor(ShellTheme.onAccentColor, for: .normal)
             signButton.isEnabled = true
         }
     }
@@ -2483,13 +2485,13 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
     }
 
     /// 子半屏底部大「返回」按钮：和签名页底部「签名并安装」同款
-    /// （蓝色大按钮、高 52、圆角 14），点返回回签名半屏。
+    /// （主题色大按钮、高 52、圆角 14），点返回回签名半屏。
     private func makeSubSheetBackButton() -> UIButton
     {
         let back = UIButton(type: .system)
         back.setTitle("返回", for: .normal)
-        back.backgroundColor = .systemBlue
-        back.setTitleColor(.white, for: .normal)
+        back.backgroundColor = ShellTheme.accentColor
+        back.setTitleColor(ShellTheme.onAccentColor, for: .normal)
         back.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         back.layer.cornerRadius = 14
         back.translatesAutoresizingMaskIntoConstraints = false
@@ -2886,7 +2888,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         configuration.image = UIImage(systemName: symbol)
         configuration.imagePadding = 5
         configuration.baseBackgroundColor = ShellTheme.card
-        configuration.baseForegroundColor = .systemBlue
+        configuration.baseForegroundColor = ShellTheme.accentColor
         configuration.cornerStyle = .medium
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10)
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
