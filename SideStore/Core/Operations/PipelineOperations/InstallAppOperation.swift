@@ -95,6 +95,12 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                             storeBuildVersion: String?,
                             authTeam: ALTTeam) async throws -> InstalledApp
     {
+        // 付费 OTA 自动检测基线：打开系统安装确认前，桌面上该包名
+        // 是否已有应用、占位应用叫什么。装完后靠基线对比真检测，
+        // 不再弹「桌面装好了吗」让用户选。
+        let paidBaseline: XixInstallDetector.Snapshot? = self.context.isXixPaidSigning
+            ? XixInstallDetector.snapshot(resignedBundleIdentifier: resignedAppBundle.bundleIdentifier)
+            : nil
         // 付费 OTA：上传地址打包时已并行预取（见 CreateIpaOperation）；
         // 没预取到才在这里发起，并与下面写记录并行跑。
         let otaSignTask: Task<OTAUploadInfo, Error>? = self.context.isXixPaidSigning
@@ -213,8 +219,8 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                 // 用户点了安装还是取消、下载是否完成。旧逻辑在这里立刻
                 // 激活新记录并停用同固定 ID 的旧记录；用户取消/安装失败
                 // 时桌面还是旧应用、已安装页却变成新应用（Coda/wloc
-                // 两次串包正是这样）。现在只挂起待确认，用户回 Xix
-                // 确认桌面真装好后，AppsViewController 才切换记录。
+                // 两次串包正是这样）。现在只挂起待确认，AppsViewController 自动检测
+                // 桌面真装好后才切换记录，不弹框让用户选。
                 let sameResignedPredicate = NSPredicate(
                     format: "%K == %@ AND %K == YES",
                     #keyPath(InstalledApp.resignedBundleIdentifier),
@@ -236,7 +242,9 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                     originalBundleIdentifier: installedApp.bundleIdentifier,
                     resignedBundleIdentifier: installedApp.resignedBundleIdentifier,
                     appName: installedApp.name,
-                    createdAt: Date()
+                    createdAt: Date(),
+                    baselineInstalled: paidBaseline?.isInstalled,
+                    baselineOccupantName: paidBaseline?.occupantName
                 )
             }
             if let pendingInstall {
