@@ -976,9 +976,9 @@ final class AppsViewController: UIViewController
     // device (pairing file + Apple ID sign-in), including the failure paths
     // (invalid .ipa, no pairing file, 3-app free-account limit).
     /// 点待安装应用：弹签名页半屏。签名身份（Apple ID / 付费证书）在
-    /// 半屏内选，未选时底部按钮灰色禁用；确认后把选择写入
-    /// XixPaidSigning，再走现有签名安装流程（InstallAppDialog 确认 +
-    /// AppManager.install，PipelineRunner 据选择注入付费签名）。
+    /// 半屏内选，未选时底部按钮灰色禁用；点「签名并安装」后把选择写入
+    /// XixPaidSigning，直接开始签名安装并弹出安装进度动画，不再多弹
+    /// 一步「安装应用 是否继续」确认（PipelineRunner 据选择注入付费签名）。
     private func installPending(_ item: PendingIPA)
     {
         let sheet = XixSignCustomizeViewController(item: item) { [weak self] identity, customizedURL in
@@ -997,25 +997,27 @@ final class AppsViewController: UIViewController
 
     private func installIPA(url ipaURL: URL, item: PendingIPA)
     {
-        InstallAppDialog.present(ipaURL: ipaURL, from: self) { [weak self] in
-            guard let self else { return }
-            tableView.reloadData()
-            self.pendingInstallDisplayItem = item
-            AppManager.shared.install(.url(ipaURL), presentingViewController: self) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.pendingInstallDisplayItem = nil
-                    self.tableView.reloadData()
-                    switch result
-                    {
-                    case .success:
-                        PendingIPAStore.shared.remove(item)
-                        self.selectTab(.installed)
-                    case .failure(let error) where error is CancellationError:
-                        break
-                    case .failure(let error):
-                        ToastView(error: error, opensLog: true).show(in: self)
-                    }
+        // No extra "安装应用 是否继续" confirmation here: tapping
+        // 「签名并安装」 in the sign sheet is the confirmation, so start
+        // installing right away and let the install progress popup
+        // (syncProgressPopup, driven by the progress notification) be
+        // the next thing the user sees.
+        tableView.reloadData()
+        pendingInstallDisplayItem = item
+        AppManager.shared.install(.url(ipaURL), presentingViewController: self) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pendingInstallDisplayItem = nil
+                self.tableView.reloadData()
+                switch result
+                {
+                case .success:
+                    PendingIPAStore.shared.remove(item)
+                    self.selectTab(.installed)
+                case .failure(let error) where error is CancellationError:
+                    break
+                case .failure(let error):
+                    ToastView(error: error, opensLog: true).show(in: self)
                 }
             }
         }
