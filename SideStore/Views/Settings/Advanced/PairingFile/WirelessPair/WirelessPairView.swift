@@ -21,6 +21,7 @@ struct WirelessPairView: View {
         case paired
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var viewModel = WirelessPairViewModel()
     @State private var stage: Stage = .developerMode
     @State private var ripple = false
@@ -84,6 +85,7 @@ struct WirelessPairView: View {
                             ], id: \.self) { step in
                                 Text(step)
                                     .font(.body.weight(.semibold))
+                                    .foregroundColor(.primary)
                                     .multilineTextAlignment(.center)
                             }
                         }
@@ -137,6 +139,7 @@ struct WirelessPairView: View {
                         Text("输入配对码")
                             .font(.title2)
                             .fontWeight(.bold)
+                            .foregroundColor(.primary)
                             .multilineTextAlignment(.center)
                         Text("去设置点「与 Xix 配对」")
                             .font(.subheadline)
@@ -202,9 +205,11 @@ struct WirelessPairView: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
         }
-        .background(Color.black.ignoresSafeArea())
+        // Background follows the theme: light mode gets the light
+        // shell background with dark text, dark mode keeps the
+        // confirmed black background with white text.
+        .background((colorScheme == .dark ? Color.black : Color.shellBackground).ignoresSafeArea())
         .navigationTitle("无线配对")
-        .preferredColorScheme(.dark)
         #if !os(tvOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
