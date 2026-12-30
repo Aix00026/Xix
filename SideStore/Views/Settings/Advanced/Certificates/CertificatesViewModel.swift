@@ -457,6 +457,29 @@ class CertificatesViewModel: ObservableObject {
     }
     
     private func showImportSummaryAlert() {
+        // 学 Feather/Ksign 的证书配对：导入后自动选中能用的那张。
+        // 证书包常有多张描述文件（通配 + 固定），优先自动切到通配：
+        // 通配给每个应用派生唯一包名、多个共存不顶包、扩展保留；
+        // 固定 ID 只能留一个应用还要剥扩展。当前已选通配就不动；
+        // 没选或选的是固定、且有就绪通配时切过去，界面显示与实际
+        // 签名用的那张一致，不让用户靠猜。
+        let ready = XixPaidSigning.readyProfiles()
+        let wildcards = ready.filter { XixPaidSigning.isWildcardProfile($0) }
+        if let best = wildcards.sorted(by: {
+            if $0.bundleIdentifier.count != $1.bundleIdentifier.count {
+                return $0.bundleIdentifier.count > $1.bundleIdentifier.count
+            }
+            return $0.expirationDate > $1.expirationDate
+        }).first {
+            let current = XixPaidSigning.selectedProfileUUID
+                .flatMap { ProfileManager.shared.getProfile(uuid: $0) }
+            if current == nil || !XixPaidSigning.isWildcardProfile(current!) {
+                XixPaidSigning.selectPaidProfile(best)
+                logImport("已自动选中通配描述文件 \(best.bundleIdentifier)：随便签多个应用共存不顶包，扩展保留")
+            }
+        } else if !ready.isEmpty {
+            logImport("提醒：导入的描述文件都是固定 ID，桌面同时只能留一个付费应用，签下一个顶上一个；有通配（带 .*）那张请一并导入")
+        }
         logImport("导入结束：成功 \(importSuccessCount)，失败 \(importFailedCount)")
         presentImportAlert(title: "导入结果", message: importLog.joined(separator: "\n"))
     }
