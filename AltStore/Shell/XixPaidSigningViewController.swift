@@ -150,7 +150,7 @@ final class XixPaidSigningViewController: UITableViewController
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
-        return "\(profile.teamName) · \(profile.bundleIdentifier) · 到期 \(formatter.string(from: profile.expirationDate))"
+        return "\(profile.teamName) · \(profile.bundleIdentifier)（\(XixPaidSigning.profileKindText(profile))）· 到期 \(formatter.string(from: profile.expirationDate))"
     }
 
     // MARK: - UITableViewDataSource

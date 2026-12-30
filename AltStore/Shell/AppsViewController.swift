@@ -1956,7 +1956,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
         bundleField.keyboardType = .asciiCapable
         Self.styleField(bundleField)
 
-        let bundleHint = Self.makeHint("改 Bundle ID 可以多开；付费证书描述文件只覆盖固定 ID 时会自动改成那个 ID 签名。")
+        let bundleHint = Self.makeHint("改 Bundle ID 可以多开；有通配描述文件时自动用通配那张，多应用共存不顶包；只有固定 ID 时才改成那个 ID 签名。")
 
         // 提高内存限制：自动开启 / 关闭（默认自动开启）
         let memoryKey = "xix.memoryLimitAuto.\(item.id)"
@@ -2083,7 +2083,7 @@ final class XixSignCustomizeViewController: UIViewController, PHPickerViewContro
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "zh_Hans_CN")
             formatter.dateFormat = "yyyy年M月d日"
-            var subtitle = "\(profile.teamName) · \(profile.bundleIdentifier) · 到期 \(formatter.string(from: profile.expirationDate))"
+            var subtitle = "\(profile.teamName) · \(profile.bundleIdentifier)（\(XixPaidSigning.profileKindText(profile))）· 到期 \(formatter.string(from: profile.expirationDate))"
             if !ready
             {
                 subtitle = profile.expirationDate <= Date() ? "描述文件已过期" : "缺少配对的 p12 私钥证书"

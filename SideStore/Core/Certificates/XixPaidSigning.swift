@@ -116,13 +116,41 @@ enum XixPaidSigning
 
     /// 当前选定且仍就绪的付费描述文件；未选/已删/过期/丢私钥时返回 nil，
     /// 调用方应回退 Apple ID 流程或提示用户重新导入，不要假装能签。
+    ///
+    /// 证书包里常常有多张描述文件（通配一张 + 固定一张），导入时全部
+    /// 落盘。签名必须优先用通配那张：通配能给每个应用派生唯一包名、
+    /// 多个共存不顶包、扩展保留；固定 ID 只能留一个应用还要剥扩展。
+    /// 以前只认用户点选的那张 UUID，选到固定那张就顶包/剥扩展，
+    /// 而别的签名软件自动挑通配那张，所以随便装不顶包。
+    /// 这里：选中的是通配就用选中的；选中的是固定但另有就绪的通配
+    /// （优先同团队、其次前缀更具体的、再比到期晚的）就改用通配；
+    /// 只有固定一张才用固定（剥扩展逻辑在 profileCanSignExtensions）。
     static func selectedReadyProfile() -> ALTProvisioningProfile?
     {
         guard isPaidModeSelected, let uuid = selectedProfileUUID,
               let profile = ProfileManager.shared.getProfile(uuid: uuid),
               isReady(profile)
         else { return nil }
-        return profile
+        if isWildcardProfile(profile) { return profile }
+        let wildcards = readyProfiles().filter { isWildcardProfile($0) }
+        guard !wildcards.isEmpty else { return profile }
+        let ranked = wildcards.sorted { lhs, rhs in
+            let lhsSameTeam = lhs.teamIdentifier == profile.teamIdentifier
+            let rhsSameTeam = rhs.teamIdentifier == profile.teamIdentifier
+            if lhsSameTeam != rhsSameTeam { return lhsSameTeam }
+            if lhs.bundleIdentifier.count != rhs.bundleIdentifier.count {
+                return lhs.bundleIdentifier.count > rhs.bundleIdentifier.count
+            }
+            return lhs.expirationDate > rhs.expirationDate
+        }
+        return ranked.first ?? profile
+    }
+
+    /// 界面标注：这张是通配还是固定，别让用户靠猜。
+    /// 显示的 bundleIdentifier 是解析原样（通配带 .*），不截断。
+    static func profileKindText(_ profile: ALTProvisioningProfile) -> String
+    {
+        isWildcardProfile(profile) ? "通配" : "固定"
     }
 
     /// 描述文件 Bundle ID 是否覆盖目标应用（支持末尾通配，如 com.example.* 或 *）。

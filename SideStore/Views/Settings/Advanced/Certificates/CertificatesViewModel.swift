@@ -286,8 +286,11 @@ class CertificatesViewModel: ObservableObject {
                 logImport("\(url.lastPathComponent)：密码文件不自动读取，导入时请自己输入密码")
             }
         }
+        // 无扩展名 / .provisionprofile 也可能是描述文件（证书包里常见），
+        // 先收进来，处理时按内容解析，解析不了再报失败，别直接丢掉
+        // 通配那张只剩固定那张。
         let importable = expanded.filter {
-            ["p12", "pfx", "pkcs12", "der", "cer", "crt", "pem", "mobileprovision"].contains($0.pathExtension.lowercased())
+            ["p12", "pfx", "pkcs12", "der", "cer", "crt", "pem", "mobileprovision", "provisionprofile", ""].contains($0.pathExtension.lowercased())
         }
         if importable.isEmpty {
             logImport("没有可导入文件，展开后共 \(expanded.count) 个：\(expanded.map(\.lastPathComponent).joined(separator: "、"))")
@@ -329,7 +332,8 @@ class CertificatesViewModel: ObservableObject {
             return
         }
 
-        if pending.url.pathExtension.lowercased() == "mobileprovision" {
+        if ["mobileprovision", "provisionprofile", ""].contains(pending.url.pathExtension.lowercased()),
+           (try? ALTProvisioningProfile(data: certData)) != nil {
             do {
                 _ = try ProfileManager.shared.importProfile(data: certData)
                 importSuccessCount += 1
@@ -498,7 +502,7 @@ class CertificatesViewModel: ObservableObject {
 
     /// 解压证书 zip 到临时目录，递归收集证书/描述文件/密码文件。
     /// 校验条目路径防 zip-slip，限制数量。
-    static func expandCertificateZipDetailed(_ url: URL) -> (files: [URL], error: String?) {
+    static func expandCertificateZipDetailed(_ url: URL, depth: Int = 0) -> (files: [URL], error: String?) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let dest = FileManager.default.temporaryDirectory
@@ -519,7 +523,21 @@ class CertificatesViewModel: ObservableObject {
                 if results.count >= 50 { break }
             }
         }
-        return (results, nil)
+        // 证书包常有 zip 套 zip：内层 zip 再解一层，里面的描述文件
+        // （尤其通配那张）不能漏。只递归一层、总数仍封顶 50。
+        var expandedResults: [URL] = []
+        for file in results {
+            if depth < 2, file.pathExtension.lowercased() == "zip" {
+                let inner = expandCertificateZipDetailed(file, depth: depth + 1)
+                if inner.error == nil, !inner.files.isEmpty {
+                    expandedResults.append(contentsOf: inner.files)
+                    continue
+                }
+            }
+            expandedResults.append(file)
+            if expandedResults.count >= 50 { break }
+        }
+        return (Array(expandedResults.prefix(50)), nil)
     }
 
     static func expandCertificateZip(_ url: URL) -> [URL] {
