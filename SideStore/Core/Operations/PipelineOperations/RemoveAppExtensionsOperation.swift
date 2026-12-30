@@ -80,9 +80,18 @@ final class RemoveAppExtensionsOperation: BasePipelineOperation<InstallAppOperat
         let handler = self.context.handler.extensionRemovalHandler
         let decision: ExtensionRemovalDecision
         if self.context.isXixPaidSigning {
-            // Xix 付费证书没有免费 Apple ID 的 App ID 数量限制，
-            // 不弹扩展询问，保留全部扩展并用主描述文件签名。待真机验证。
-            decision = .keepAll(useMainProfile: true)
+            if let profile = self.context.overrideProvisioningProfile,
+               !XixPaidSigning.profileCanSignExtensions(profile) {
+                // 固定 ID 描述文件只覆盖主包名，扩展包名（固定ID.后缀）
+                // 永远不被覆盖，保留扩展必在签名器报找不到描述文件
+                // （CarWithin 小组件扩展即此例）。自动剥掉全部扩展和
+                // Watch 伴侣只签主应用，任意 IPA 都能装，不弹询问。
+                self.context.useMainProfile = true
+                decision = .removeAll
+            } else {
+                // 通配描述文件：扩展派生进通配前缀，不弹询问、保留全部扩展。
+                decision = .keepAll(useMainProfile: true)
+            }
         } else if let preset = UserDefaults.standard.customizeAppExtensions.fixedDecision {
             decision = preset
         } else {
@@ -104,6 +113,13 @@ final class RemoveAppExtensionsOperation: BasePipelineOperation<InstallAppOperat
 
             case .removeAll:
                 try self.removeExtensions(from: targetAppBundle.appExtensions, endPercent: 85)
+                if self.context.isXixPaidSigning {
+                    // Watch 伴侣同样需要被描述文件覆盖的包名，固定 ID 签不了，一并剥掉。
+                    let watchURL = targetAppBundle.fileURL.appendingPathComponent("Watch")
+                    if FileManager.default.fileExists(atPath: watchURL.path) {
+                        try FileManager.default.removeItem(at: watchURL)
+                    }
+                }
                 try self.updateManifest()
                 self.setProgress(100)
 
@@ -147,7 +163,7 @@ final class RemoveAppExtensionsOperation: BasePipelineOperation<InstallAppOperat
         
         if let manifestPlist = NSMutableDictionary(contentsOf: manifestPlistURL),
            let sinfReplicationPaths = manifestPlist["SinfReplicationPaths"] as? [String] {
-            let replacementPaths = sinfReplicationPaths.filter { !$0.starts(with: "PlugIns/") } // Filter out app extension paths.
+            let replacementPaths = sinfReplicationPaths.filter { !$0.starts(with: "PlugIns/") && !$0.starts(with: "Watch/") } // Filter out app extension paths.
             manifestPlist["SinfReplicationPaths"] = replacementPaths
             try manifestPlist.write(to: manifestPlistURL)
         }

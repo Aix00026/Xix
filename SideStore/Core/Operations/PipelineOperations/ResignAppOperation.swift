@@ -88,6 +88,21 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         guard let appBundle = ALTApplication(fileURL: appBundleURL) else {
             throw OperationError.missingAppBundle(reason: "Could not load bundle at '\(appBundleURL.lastPathComponent)'")
         }
+
+        // 付费固定 ID 描述文件兜底：只覆盖主包名，扩展（固定ID.后缀）
+        // 签不了。有些管线（重签/续签）不走 RemoveAppExtensionsOperation，
+        // 这里再剥一遍残留扩展和 Watch，绝不把覆盖外的扩展 ID 交给签名器。
+        if context.isXixPaidSigning,
+           let paidProfile = context.overrideProvisioningProfile ?? profiles.values.first,
+           !XixPaidSigning.profileCanSignExtensions(paidProfile) {
+            for appExtension in appBundle.appExtensions {
+                try? FileManager.default.removeItem(at: appExtension.fileURL)
+            }
+            let watchURL = appBundleURL.appendingPathComponent("Watch")
+            if FileManager.default.fileExists(atPath: watchURL.path) {
+                try? FileManager.default.removeItem(at: watchURL)
+            }
+        }
         let infoDictionary = appBundle.infoPlist
         
         // replace scheme targets to match the bundle suffix so multiple instances can be correctly routed for helper apps like SideBackup

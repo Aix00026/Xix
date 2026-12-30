@@ -153,6 +153,20 @@ enum XixPaidSigning
         profile.bundleIdentifier.hasSuffix("*")
     }
 
+    /// 描述文件能否签应用扩展。
+    /// 通配（如 com.example.* / *）：扩展派生到通配前缀下即可签，保留扩展。
+    /// 固定 ID（如 app.example.lightning167，无通配）：只精确覆盖主包名本身；
+    /// 扩展包名必须以主包名为前缀且不等于主包名（如 固定ID.扩展后缀），
+    /// 永远落在固定 ID 之外，任何派生都签不了，签名器必报
+    /// Could not find matching provisioning profile。真方案是自动剥掉
+    /// 扩展（小组件/灵动岛/分享等）和 Watch 伴侣，只签主应用，
+    /// 这样任意 IPA 都能装；桌面同一时间只能留一个付费应用，
+    /// 签下一个会顶掉上一个（PipelineRunner 已有顶掉警告弹窗）。
+    static func profileCanSignExtensions(_ profile: ALTProvisioningProfile) -> Bool
+    {
+        isWildcardProfile(profile)
+    }
+
     /// 付费签名实际使用的 Bundle ID。
     /// 通配描述文件给每个应用派生唯一 ID，多个应用可共存；
     /// 固定 ID 描述文件物理上只能对应桌面上一个应用。

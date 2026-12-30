@@ -37,7 +37,10 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
         if let overrideProfile = self.context.overrideProvisioningProfile {
             self.debugLog("[FetchProvisioningProfiles] Using override provisioning profile '\(overrideProfile.name)' (\(overrideProfile.uuid)) for \(effectiveBundleId)")
             var profiles = [effectiveBundleId: overrideProfile]
-            if !self.context.useMainProfile, !appExtensions.isEmpty {
+            // 固定 ID 描述文件只覆盖主包名，扩展已被剥掉，
+            // 不要再给扩展派生 ID 挂同一张描述文件假装能签。
+            if XixPaidSigning.profileCanSignExtensions(overrideProfile),
+               !self.context.useMainProfile, !appExtensions.isEmpty {
                 for appExtension in appExtensions {
                     let updatedExtensionBundleId = XixPaidSigning.extensionBundleIdentifier(
                         originalExtensionBundleIdentifier: appExtension.bundleIdentifier,
