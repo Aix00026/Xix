@@ -119,15 +119,9 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         
         var additionalValues: [String: Any] = [Bundle.Info.urlTypes: allURLSchemes]
 
-        if targetAppBundle.isAltStoreApp {
-            if let activeCert = CertificateManager.shared.activeCertificate {
-                additionalValues[Bundle.Info.certificateID] = activeCert.serialNumber
-                let certURL = appBundle.fileURL.appendingPathComponent("ALTCertificate.p12")
-                try activeCert.p12Data.write(to: certURL, options: .atomic)
-            } else {
-                self.verboseLog("[ResignAppOperation] No activeCertificate found in CertificateManager. Embedded certificate + certificate identifier in app bundle will not be updated.")
-            }
-        }
+        // Xix must never embed a user's signing certificate or private key
+        // inside the installed app bundle. The certificate remains in the
+        // local certificate store/keychain and is used only by the signer.
         
         // Prepare app
         try self.prepare(appBundle, bundleID: bundleIdentifier, additionalInfoDictionaryValues: additionalValues, profiles: profiles, appexBundleIds: appexBundleIds)
