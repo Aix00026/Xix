@@ -357,8 +357,10 @@ final class AppsViewController: UIViewController
                 #keyPath(InstalledApp.bundleIdentifier), pending.originalBundleIdentifier
             )
             guard let app = InstalledApp.all(satisfying: predicate, in: context).first else {
-                XixPaidSigning.removePendingPaidInstall(
-                    originalBundleIdentifier: pending.originalBundleIdentifier)
+                // The install pipeline persists the InstalledApp on its background
+                // context. Do not discard the pending OTA confirmation if the view
+                // context has not merged that save yet; retry on the next poll.
+                debugLog("[AppsViewController] Pending paid install has no visible Core Data record yet: \(pending.originalBundleIdentifier)")
                 continue
             }
             if XixInstallDetector.isDetectedInstalled(pending) {
