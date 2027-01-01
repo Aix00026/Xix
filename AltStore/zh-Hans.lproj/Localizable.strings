@@ -1392,6 +1392,7 @@
 "Apps" = "应用";
 "Apps signed with a free Apple ID expire after 7 days. Tap Renew All to re-sign every installed app at once, or tap a single app to renew just that one. Xix also refreshes apps in the background when possible." = "使用免费 Apple ID 签名的应用会在 7 天后过期。点「续签全部」可一次为所有已安装应用重新签名，也可以点单个应用只续签它。Xix 还会在条件允许时于后台自动续签。";
 "Blue" = "蓝色";
+"Violet" = "紫色";
 "Bundled with Xix" = "随 Xix 附带";
 "Cache Cleared" = "缓存已清理";
 "Cleanup" = "清理";
