@@ -134,7 +134,7 @@ final class AppsViewController: UIViewController
         pulse.repeatCount = .infinity
         headerGlowLayer.add(pulse, forKey: "xix.header.glow")
         return container
-    }
+    }()
 
     override func viewDidLayoutSubviews()
     {
