@@ -173,8 +173,11 @@ enum ShellTheme
             var blue: CGFloat = 0
             let resolved = accent.color.resolvedColor(with: trait)
             guard resolved.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return .white }
-            let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-            return luminance > 0.58 ? .black : .white
+            func linear(_ component: CGFloat) -> CGFloat {
+                component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+            }
+            let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+            return luminance > 0.179 ? .black : .white
         }
     }
 
