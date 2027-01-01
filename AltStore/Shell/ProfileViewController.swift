@@ -47,7 +47,8 @@ final class ProfileViewController: UIViewController
     private enum ReminderRow: Int, CaseIterable { case toggle, nextReminder }
     private enum ManageRow: Int, CaseIterable
     {
-        case appearance, storage
+        case autoUpdate, appearance, storage
+        static var allCases: [ManageRow] { [.appearance, .storage] }
     }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
     private enum DiagnosticsRow: Int, CaseIterable { case log }
@@ -431,6 +432,11 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     iconSystemName: "externaldrive", iconTint: accent,
                     title: NSLocalizedString("Storage & Cleanup", comment: ""),
                     value: storageSizeText)
+            case .autoUpdate:
+                cell.configure(
+                    iconSystemName: "arrow.triangle.2.circlepath", iconTint: accent,
+                    title: "自动更新",
+                    value: XixAutoUpdateSettings.isEnabled ? "开" : "关")
             }
 
         case .help:
@@ -502,6 +508,8 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 navigationController?.pushViewController(ThemePickerViewController(), animated: true)
             case .storage:
                 navigationController?.pushViewController(StorageViewController(), animated: true)
+            case .autoUpdate:
+                navigationController?.pushViewController(XixAutoUpdateSettingsViewController(), animated: true)
             }
 
         case .help:
