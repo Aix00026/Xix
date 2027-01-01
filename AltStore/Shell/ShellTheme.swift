@@ -264,30 +264,23 @@ enum ShellTheme
         return item
     }
 
-    /// 右上按钮统一关掉系统共享玻璃底，默认状态不被系统自动变深/变白。
+    /// 保留系统共享材质，让 iOS 26 的 Liquid Glass 与旧版毛玻璃自然呈现。
     static func barButtonItem(customView: UIView) -> UIBarButtonItem
     {
-        let item = UIBarButtonItem(customView: customView)
-        if #available(iOS 26.0, *)
-        {
-            item.hidesSharedBackground = true
-        }
-        return item
+        return UIBarButtonItem(customView: customView)
     }
 
-    /// 浅底圆形右上按钮（深图标、按下才变主题色），源详情/应用页共用。
+    /// 透明模板图标按钮交给系统导航栏提供材质，不再叠加白色实心圆底。
     static func makeDarkCircleBarButton(symbol: String, pointSize: CGFloat = 17,
                                         accessibilityLabel: String,
                                         action: @escaping () -> Void) -> UIButton
     {
-        let button = UIButton(type: .custom)
-        button.backgroundColor = .white
-        button.layer.cornerRadius = 19
-        button.layer.borderWidth = 0.5
-        button.layer.borderColor = UIColor.black.withAlphaComponent(0.12).cgColor
+        let button = UIButton(type: .system)
+        button.backgroundColor = .clear
         button.frame = CGRect(x: 0, y: 0, width: 38, height: 38)
-        button.setImage(darkBarIcon(symbol, pointSize: pointSize), for: .normal)
-        button.setImage(darkBarIcon(symbol, pointSize: pointSize, color: accentColor), for: .highlighted)
+        let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+        button.setImage(UIImage(systemName: symbol, withConfiguration: configuration), for: .normal)
+        button.tintColor = .label
         button.accessibilityLabel = accessibilityLabel
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
