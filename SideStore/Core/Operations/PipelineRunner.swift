@@ -421,19 +421,20 @@ final class PipelineRunner: Sendable
                 if isInstallFamily,
                    !XixPaidSigning.isWildcardProfile(readyProfile)
                 {
-                    // A fixed App ID is shared by every app signed with this profile.
-                    // iOS identifies installed apps by bundle identifier, so proceeding
-                    // would replace the existing app on the device and deactivate its
-                    // Xix record. Never silently permit this destructive collision.
+                    // A fixed App ID maps every app to the same iOS bundle ID.
+                    // Check the device as well as Core Data: a paid OTA record may
+                    // still be pending/inactive while its app is already on SpringBoard.
+                    let deviceSnapshot = XixInstallDetector.snapshot(resignedBundleIdentifier: target)
                     let conflictName: String? = await group.dbContext.perform {
                         let predicate = NSPredicate(
-                            format: "%K == YES AND %K == %@ AND %K != %@ AND %K != %@",
-                            #keyPath(InstalledApp.isActive),
+                            format: "%K == %@ AND %K != %@ AND %K != %@",
                             #keyPath(InstalledApp.resignedBundleIdentifier), target,
                             #keyPath(InstalledApp.bundleIdentifier), context.bundleIdentifier,
                             #keyPath(InstalledApp.bundleIdentifier), StoreApp.altstoreAppID
                         )
-                        return InstalledApp.all(satisfying: predicate, in: group.dbContext).first?.name
+                        let records = InstalledApp.all(satisfying: predicate, in: group.dbContext)
+                        guard deviceSnapshot.isInstalled else { return nil }
+                        return records.first?.name ?? deviceSnapshot.occupantName ?? "另一个应用"
                     }
                     if let conflictName {
                         throw OperationError.invalidParameters(
