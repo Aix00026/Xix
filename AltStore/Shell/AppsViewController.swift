@@ -79,6 +79,7 @@ final class AppsViewController: UIViewController
         let orb = UIView()
         orb.translatesAutoresizingMaskIntoConstraints = false
         orb.layer.cornerRadius = 48
+        orb.layer.masksToBounds = true
         orb.layer.addSublayer(headerGlowLayer)
         container.addSubview(orb)
 
@@ -195,21 +196,6 @@ final class AppsViewController: UIViewController
         return tableView
     }()
 
-    private lazy var addButton: UIButton = {
-        // 默认浅底深加号，没点不自动变深变白；图标烘焙原色防冲白，按下才变主题色。
-        let button = UIButton(type: .custom)
-        button.setImage(ShellTheme.darkBarIcon("plus", pointSize: 22), for: .normal)
-        button.setImage(ShellTheme.darkBarIcon("plus", pointSize: 22, color: ShellTheme.accentColor), for: .highlighted)
-        button.backgroundColor = .white
-        button.layer.borderWidth = 0.5
-        button.layer.borderColor = UIColor.black.withAlphaComponent(0.12).cgColor
-        button.layer.cornerRadius = 22
-        button.accessibilityLabel = "添加应用"
-        button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
-        button.addTarget(self, action: #selector(addButtonTapped), for: .touchUpInside)
-        return button
-    }()
-
     private lazy var renewAllButton: UIButton = {
         var configuration = UIButton.Configuration.filled()
         configuration.image = UIImage(systemName: "arrow.clockwise")
@@ -247,9 +233,7 @@ final class AppsViewController: UIViewController
         view.layer.insertSublayer(backgroundGradientLayer, at: 0)
         applyBackgroundGradient()
 
-        // 顶部不放单独的 Xix 导航标题：Xix 字直接叠在圣诞头图上，
-        // 圣诞帽戴在字上、帽字一体（帽子由 XixChristmasHeaderView 自绘，
-        // 帽檐约在 x 21–63 / y 31–41，字顶与帽檐相接）。
+        // Xix brand header sits above the app switcher; the system nav item keeps its glass treatment.
         navigationItem.title = nil
         navigationItem.largeTitleDisplayMode = .never
         navigationItem.backButtonDisplayMode = .minimal
