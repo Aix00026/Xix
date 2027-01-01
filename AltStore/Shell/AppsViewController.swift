@@ -1272,17 +1272,11 @@ extension AppsViewController: UITableViewDataSource, UITableViewDelegate
                     activity.popoverPresentationController?.permittedArrowDirections = []
                     self.present(activity, animated: true)
                 }
-                let toSpace = UIAction(title: "导入到空间", image: UIImage(systemName: "shippingbox")) { _ in
-                    guard let self else { return }
-                    let alert = UIAlertController(title: "导入到空间", message: "空间容器做好后开放，先留着这个 IPA。", preferredStyle: .alert)
-                    alert.addAction(UIAlertAction(title: "知道了", style: .default))
-                    self.present(alert, animated: true)
-                }
                 let remove = UIAction(title: "移除 IPA", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
                     PendingIPAStore.shared.remove(item)
                     self?.tableView.reloadData()
                 }
-                return UIMenu(children: [select, share, toSpace, remove])
+                return UIMenu(children: [select, share, remove])
             }
         }
     }
