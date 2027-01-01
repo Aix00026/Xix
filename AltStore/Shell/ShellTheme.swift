@@ -26,7 +26,7 @@ enum ShellAccent: String, CaseIterable, Sendable
     {
         switch self
         {
-        case .violet: return UIColor(hex: 0x3B82F6)
+        case .violet: return UIColor(hex: 0x8B5CF6)
         case .orange: return UIColor(hex: 0xF97316)
         case .blue: return UIColor(hex: 0x3B82F6)
         case .green: return UIColor(hex: 0x22C55E)
@@ -44,7 +44,7 @@ enum ShellAccent: String, CaseIterable, Sendable
     {
         switch self
         {
-        case .violet: return NSLocalizedString("Blue", comment: "")
+        case .violet: return NSLocalizedString("Violet", comment: "")
         case .orange: return NSLocalizedString("Orange", comment: "")
         case .blue: return NSLocalizedString("Blue", comment: "")
         case .green: return NSLocalizedString("Green", comment: "")
@@ -164,12 +164,17 @@ enum ShellTheme
 
     static var accentColor: UIColor { accent.color }
 
-    /// 主按钮文字色：黑色主题深色模式按钮反白，文字随之反黑。
+    /// 根据主题色亮度自动选择按钮文字色，保证橙/绿/粉/紫等主题都有足够对比。
     static var onAccentColor: UIColor
     {
-        guard accent == .black else { return .white }
-        return UIColor { trait in
-            trait.userInterfaceStyle == .dark ? .black : .white
+        UIColor { trait in
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            let resolved = accent.color.resolvedColor(with: trait)
+            guard resolved.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return .white }
+            let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+            return luminance > 0.58 ? .black : .white
         }
     }
 
