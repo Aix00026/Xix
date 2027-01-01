@@ -437,7 +437,7 @@ final class PipelineRunner: Sendable
                     }
                     if let conflictName {
                         throw OperationError.invalidParameters(
-                            "这张描述文件是固定 Bundle ID，无法与已安装的「\\(conflictName)」共存。为避免第二个应用覆盖第一个应用，Xix 已阻止本次安装。请导入并选择通配描述文件（Bundle ID 以 .* 结尾），再安装多个应用。"
+                            "这张描述文件是固定 Bundle ID，无法与已安装的「\(conflictName)」共存。为避免第二个应用覆盖第一个应用，Xix 已阻止本次安装。请导入并选择通配描述文件（Bundle ID 以 .* 结尾），再安装多个应用。"
                         )
                     }
                 }
