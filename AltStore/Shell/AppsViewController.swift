@@ -47,33 +47,99 @@ final class AppsViewController: UIViewController
 
     private let iconCache = NSCache<NSString, UIImage>()
     private let backgroundGradientLayer = CAGradientLayer()
+    private let headerGlowLayer = CAGradientLayer()
 
-    /// 深色：顶部深蓝渐变到下方纯黑；浅色：浅蓝渐变到浅灰。
+    /// 深紫到墨黑的柔和氛围底色；浅色模式使用低饱和薰衣草白。
     private func applyBackgroundGradient()
     {
         if traitCollection.userInterfaceStyle == .dark
         {
             backgroundGradientLayer.colors = [
-                UIColor(red: 0.05, green: 0.14, blue: 0.32, alpha: 1).cgColor,
-                UIColor(red: 0.02, green: 0.05, blue: 0.12, alpha: 1).cgColor,
+                UIColor(red: 0.16, green: 0.08, blue: 0.30, alpha: 1).cgColor,
+                UIColor(red: 0.055, green: 0.045, blue: 0.10, alpha: 1).cgColor,
                 UIColor.black.cgColor,
             ]
-            backgroundGradientLayer.locations = [0, 0.28, 0.55]
+            backgroundGradientLayer.locations = [0, 0.32, 0.72]
         }
         else
         {
             backgroundGradientLayer.colors = [
-                UIColor(red: 0.78, green: 0.89, blue: 0.99, alpha: 1).cgColor,
-                UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1).cgColor,
+                UIColor(red: 0.94, green: 0.91, blue: 0.99, alpha: 1).cgColor,
+                UIColor(red: 0.975, green: 0.97, blue: 0.99, alpha: 1).cgColor,
             ]
-            backgroundGradientLayer.locations = [0, 0.4]
+            backgroundGradientLayer.locations = [0, 0.58]
         }
+    }
+
+    private lazy var homeHeaderView: UIView = {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.clipsToBounds = true
+
+        let orb = UIView()
+        orb.translatesAutoresizingMaskIntoConstraints = false
+        orb.layer.cornerRadius = 48
+        orb.layer.addSublayer(headerGlowLayer)
+        container.addSubview(orb)
+
+        let title = UILabel()
+        title.text = "Xix"
+        title.font = .systemFont(ofSize: 38, weight: .bold)
+        title.textColor = ShellTheme.primaryText
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let subtitle = UILabel()
+        subtitle.text = "应用，一切尽在掌握"
+        subtitle.font = .systemFont(ofSize: 14, weight: .medium)
+        subtitle.textColor = ShellTheme.secondaryText
+        subtitle.translatesAutoresizingMaskIntoConstraints = false
+
+        let eyebrow = UILabel()
+        eyebrow.text = "YOUR APP SIGNING SPACE"
+        eyebrow.font = .systemFont(ofSize: 10, weight: .bold)
+        eyebrow.textColor = ShellTheme.accentColor
+        eyebrow.letterSpacing = 1.6
+        eyebrow.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(eyebrow)
+        container.addSubview(title)
+        container.addSubview(subtitle)
+
+        NSLayoutConstraint.activate([
+            orb.widthAnchor.constraint(equalToConstant: 96),
+            orb.heightAnchor.constraint(equalToConstant: 96),
+            orb.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            orb.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: 2),
+            eyebrow.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 24),
+            eyebrow.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+            title.leadingAnchor.constraint(equalTo: eyebrow.leadingAnchor),
+            title.topAnchor.constraint(equalTo: eyebrow.bottomAnchor, constant: 3),
+            subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+            subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+        ])
+
+        headerGlowLayer.colors = [
+            ShellTheme.accentColor.withAlphaComponent(0.78).cgColor,
+            UIColor(red: 0.35, green: 0.22, blue: 0.72, alpha: 0.42).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        headerGlowLayer.startPoint = CGPoint(x: 0.15, y: 0.15)
+        headerGlowLayer.endPoint = CGPoint(x: 0.9, y: 0.9)
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 0.58
+        pulse.toValue = 1.0
+        pulse.duration = 3.2
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        headerGlowLayer.add(pulse, forKey: "xix.header.glow")
+        return container
     }
 
     override func viewDidLayoutSubviews()
     {
         super.viewDidLayoutSubviews()
         backgroundGradientLayer.frame = view.bounds
+        headerGlowLayer.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?)
@@ -190,24 +256,9 @@ final class AppsViewController: UIViewController
         navigationItem.rightBarButtonItem = ShellTheme.systemBarButton(
             symbol: "plus", accessibilityLabel: "添加应用") { [weak self] in self?.addButtonTapped() }
 
-        let christmasHeader = XixChristmasHeaderView()
-        christmasHeader.translatesAutoresizingMaskIntoConstraints = false
-        christmasHeader.onCrystalBallTap = { [weak self] in
-            let ball = XixCrystalBallViewController()
-            ball.modalPresentationStyle = .pageSheet
-            if let sheet = ball.sheetPresentationController
-            {
-                sheet.detents = [.medium()]
-                sheet.prefersGrabberVisible = true
-                sheet.preferredCornerRadius = 28
-            }
-            self?.present(ball, animated: true)
-        }
-        view.addSubview(christmasHeader)
-
+        view.addSubview(homeHeaderView)
         view.addSubview(segmentedTabsView)
         view.addSubview(tableView)
-        view.bringSubviewToFront(christmasHeader) // 扭蛋伸到页签行上可点
 
         // The standard tab bar is accounted for by the safe area; only a
         // small breathing room below the last row is needed.
@@ -216,13 +267,12 @@ final class AppsViewController: UIViewController
         tableView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
 
         NSLayoutConstraint.activate([
-            // 背景图贴屏幕最上面，不留顶部大空白（导航栏在本页透明）
-            christmasHeader.topAnchor.constraint(equalTo: view.topAnchor),
-            christmasHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            christmasHeader.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            christmasHeader.heightAnchor.constraint(equalTo: christmasHeader.widthAnchor, multiplier: 420.0 / 1040.0),
+            homeHeaderView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+            homeHeaderView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            homeHeaderView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            homeHeaderView.heightAnchor.constraint(equalToConstant: 128),
 
-            segmentedTabsView.topAnchor.constraint(equalTo: christmasHeader.bottomAnchor),
+            segmentedTabsView.topAnchor.constraint(equalTo: homeHeaderView.bottomAnchor),
             segmentedTabsView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             segmentedTabsView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             segmentedTabsView.heightAnchor.constraint(equalToConstant: 52),
