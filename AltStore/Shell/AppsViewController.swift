@@ -98,7 +98,7 @@ final class AppsViewController: UIViewController
         eyebrow.text = "YOUR APP SIGNING SPACE"
         eyebrow.font = .systemFont(ofSize: 10, weight: .bold)
         eyebrow.textColor = ShellTheme.accentColor
-        eyebrow.letterSpacing = 1.6
+        eyebrow.attributedText = NSAttributedString(string: "YOUR APP SIGNING SPACE", attributes: [.kern: 1.6])
         eyebrow.translatesAutoresizingMaskIntoConstraints = false
 
         container.addSubview(eyebrow)
@@ -243,7 +243,7 @@ final class AppsViewController: UIViewController
     override func viewDidLoad()
     {
         super.viewDidLoad()
-        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1) }
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.055, green: 0.045, blue: 0.10, alpha: 1) : UIColor(red: 0.94, green: 0.91, blue: 0.99, alpha: 1) }
         view.layer.insertSublayer(backgroundGradientLayer, at: 0)
         applyBackgroundGradient()
 
