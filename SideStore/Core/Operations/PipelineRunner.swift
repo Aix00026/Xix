@@ -421,6 +421,10 @@ final class PipelineRunner: Sendable
                 if isInstallFamily,
                    !XixPaidSigning.isWildcardProfile(readyProfile)
                 {
+                    // A fixed App ID is shared by every app signed with this profile.
+                    // iOS identifies installed apps by bundle identifier, so proceeding
+                    // would replace the existing app on the device and deactivate its
+                    // Xix record. Never silently permit this destructive collision.
                     let conflictName: String? = await group.dbContext.perform {
                         let predicate = NSPredicate(
                             format: "%K == YES AND %K == %@ AND %K != %@ AND %K != %@",
@@ -431,15 +435,10 @@ final class PipelineRunner: Sendable
                         )
                         return InstalledApp.all(satisfying: predicate, in: group.dbContext).first?.name
                     }
-                    if let conflictName
-                    {
-                        let newAppName = (operation.app as? InstalledApp)?.name ?? operation.app.name
-                        let confirmed = await handler.installAppHandler.confirmPaidFixedIDReplacement(
-                            newAppName: newAppName,
-                            existingAppName: conflictName,
-                            fixedBundleIdentifier: target
+                    if let conflictName {
+                        throw OperationError.invalidParameters(
+                            "这张描述文件是固定 Bundle ID，无法与已安装的「\(conflictName)」共存。为避免第二个应用覆盖第一个应用，Xix 已阻止本次安装。请导入并选择通配描述文件（Bundle ID 以 .* 结尾），再安装多个应用。"
                         )
-                        guard confirmed else { throw OperationError.cancelled }
                     }
                 }
                 guard let paidCertificate = XixPaidSigning.userImportedCertificate(for: readyProfile) else {

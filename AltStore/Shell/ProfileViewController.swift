@@ -47,9 +47,7 @@ final class ProfileViewController: UIViewController
     private enum ReminderRow: Int, CaseIterable { case toggle, nextReminder }
     private enum ManageRow: Int, CaseIterable
     {
-        case autoUpdate, appearance, storage, location
-        // 虚拟定位入口先隐藏，功能代码保留，恢复时把 .location 加回即可。
-        // 自动更新入口先隐藏，功能代码保留，恢复时把 .autoUpdate 加回即可。
+        case autoUpdate, appearance, storage
         static var allCases: [ManageRow] { [.appearance, .storage] }
     }
     private enum HelpRow: Int, CaseIterable { case guide, community, support }
@@ -439,10 +437,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                     iconSystemName: "arrow.triangle.2.circlepath", iconTint: accent,
                     title: "自动更新",
                     value: XixAutoUpdateSettings.isEnabled ? "开" : "关")
-            case .location:
-                cell.configure(
-                    iconSystemName: "location.fill", iconTint: accent,
-                    title: NSLocalizedString("Virtual Location", comment: ""))
             }
 
         case .help:
@@ -516,8 +510,6 @@ extension ProfileViewController: UITableViewDataSource, UITableViewDelegate
                 navigationController?.pushViewController(StorageViewController(), animated: true)
             case .autoUpdate:
                 navigationController?.pushViewController(XixAutoUpdateSettingsViewController(), animated: true)
-            case .location:
-                navigationController?.pushViewController(LocationSimulationViewController(), animated: true)
             }
 
         case .help:
